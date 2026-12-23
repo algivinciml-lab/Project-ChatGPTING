@@ -1,0 +1,68 @@
+package id.unimus.chatgpting.bot;
+
+import id.unimus.chatgpting.Config;
+import id.unimus.chatgpting.gemini.ChatService;
+import id.unimus.chatgpting.gemini.GeminiClient;
+import id.unimus.chatgpting.schedule.ScheduleService;
+import id.unimus.chatgpting.storage.Database;
+import id.unimus.chatgpting.storage.QuizStore;
+import id.unimus.chatgpting.storage.UserStore;
+import net.dv8tion.jda.api.JDA;
+import net.dv8tion.jda.api.JDABuilder;
+import net.dv8tion.jda.api.entities.Activity;
+import net.dv8tion.jda.api.requests.GatewayIntent;
+
+import java.io.IOException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class ChatGPTINGBot {
+    private final Config config;
+    private final ExecutorService worker = Executors.newFixedThreadPool(4);
+    private final QuizController quizController;
+    private final CommandListener commandListener;
+    private final ChatListener chatListener;
+    private volatile JDA jda;
+
+    public ChatGPTINGBot(Config config, Database database) throws IOException {
+        this.config = config;
+        UserStore users = new UserStore(database);
+        QuizStore quizzes = new QuizStore(database);
+        GeminiClient gemini = new GeminiClient(config.geminiApiKey(), config.geminiModel());
+        ScheduleService schedule = new ScheduleService(config.schedulePath(), config.scheduleOwnerId());
+
+        quizController = new QuizController(users, quizzes, gemini, worker);
+        commandListener = new CommandListener(config, users, quizController);
+        chatListener = new ChatListener(users, new ChatService(gemini), schedule, worker,
+                config.scheduleOwnerId());
+    }
+
+    public void start() throws InterruptedException {
+        JDA instance = JDABuilder.createDefault(config.discordBotToken())
+                .enableIntents(GatewayIntent.GUILD_MESSAGES, GatewayIntent.MESSAGE_CONTENT)
+                .setActivity(Activity.playing("/kuis | !chat"))
+                .addEventListeners(commandListener, quizController, chatListener)
+                .build()
+                .awaitReady();
+
+        if (!instance.getSelfUser().getId().equals(config.discordBotId())) {
+            instance.shutdownNow();
+            worker.shutdownNow();
+            quizController.shutdown();
+            throw new IllegalStateException("DISCORD_BOT_ID tidak cocok dengan bot token.");
+        }
+
+        instance.updateCommands().addCommands(CommandListener.definitions()).complete();
+        jda = instance;
+        System.out.println("ChatGPTING siap sebagai " + instance.getSelfUser().getName() + ".");
+    }
+
+    public void shutdown() {
+        JDA instance = jda;
+        if (instance != null) {
+            instance.shutdown();
+        }
+        quizController.shutdown();
+        worker.shutdown();
+    }
+}

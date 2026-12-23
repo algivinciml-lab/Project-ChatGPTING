@@ -1,0 +1,144 @@
+package id.unimus.chatgpting.bot;
+
+import id.unimus.chatgpting.gemini.ChatService;
+import id.unimus.chatgpting.schedule.ScheduleReply;
+import id.unimus.chatgpting.schedule.ScheduleService;
+import id.unimus.chatgpting.storage.UserStore;
+import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
+import net.dv8tion.jda.api.events.message.MessageReceivedEvent;
+import net.dv8tion.jda.api.hooks.ListenerAdapter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.sql.SQLException;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.regex.Pattern;
+
+// Menangani chat berawalan "!chat <pesan>" di channel server.
+// Pertanyaan jadwal kuliah dijawab dari file jadwal; selebihnya diteruskan ke Gemini.
+final class ChatListener extends ListenerAdapter {
+    private static final Logger LOG = LoggerFactory.getLogger(ChatListener.class);
+    private static final String PREFIX = "!chat";
+    private static final int MAX_INPUT_LENGTH = 1500;
+    // Frasa penanda konteks dari program; dibuang dari tulisan pengguna agar tidak bisa dipalsukan.
+    private static final Pattern CONTEXT_MARKER = Pattern.compile("(?i)konteks\\s+program");
+
+    private final UserStore users;
+    private final ChatService chatService;
+    private final ScheduleService scheduleService;
+    private final ExecutorService worker;
+    private final String ownerId;
+
+    ChatListener(UserStore users, ChatService chatService, ScheduleService scheduleService,
+                 ExecutorService worker, String ownerId) {
+        this.users = users;
+        this.chatService = chatService;
+        this.scheduleService = scheduleService;
+        this.worker = worker;
+        this.ownerId = ownerId == null ? "" : ownerId.trim();
+    }
+
+    @Override
+    public void onMessageReceived(MessageReceivedEvent event) {
+        if (!event.isFromGuild() || event.getAuthor().isBot()) {
+            return;
+        }
+        String prompt = extractPrompt(event.getMessage().getContentRaw());
+        if (prompt == null) {
+            return;
+        }
+
+        MessageChannel channel = event.getChannel();
+        if (prompt.isBlank()) {
+            DiscordText.send(channel, "Gunakan `!chat <pesan>` untuk memulai percakapan.");
+            return;
+        }
+        if (prompt.length() > MAX_INPUT_LENGTH) {
+            DiscordText.send(channel, "Pesan terlalu panjang. Batas `!chat` adalah "
+                    + MAX_INPUT_LENGTH + " karakter.");
+            return;
+        }
+
+        long userId = event.getAuthor().getIdLong();
+        try {
+            if (!users.isVerified(userId)) {
+                DiscordText.send(channel, "Verifikasi dahulu dengan `/verifikasi`.");
+                return;
+            }
+        } catch (SQLException exception) {
+            LOG.error("Gagal memeriksa verifikasi chat", exception);
+            DiscordText.send(channel, "Chat belum dapat diproses karena database bermasalah.");
+            return;
+        }
+
+        String conversationId = event.getGuild().getId() + ":" + channel.getId() + ":" + userId;
+        worker.submit(() -> respond(channel, conversationId, userId, prompt));
+    }
+
+    private void respond(MessageChannel channel, String conversationId, long userId, String prompt) {
+        Optional<ScheduleReply> schedule;
+        try {
+            schedule = scheduleService.answer(prompt, userId);
+        } catch (IOException | IllegalArgumentException exception) {
+            LOG.error("Gagal membaca jadwal kuliah", exception);
+            DiscordText.send(channel, "Jadwal kuliah tidak dapat dibaca. Periksa file jadwal.");
+            return;
+        }
+        if (schedule.isPresent()) {
+            sendSchedule(channel, schedule.get());
+            return;
+        }
+
+        channel.sendTyping().queue(null, exception -> LOG.debug("Gagal mengirim status mengetik", exception));
+        try {
+            String message = withSenderContext(prompt, isOwner(userId));
+            DiscordText.send(channel, chatService.reply(conversationId, message));
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            LOG.warn("Chat Gemini terhenti", exception);
+            DiscordText.send(channel, "Chat gagal diproses. Silakan coba lagi.");
+        } catch (Exception exception) {
+            LOG.error("Gagal meminta respons chat Gemini", exception);
+            DiscordText.send(channel, "Chat gagal diproses. Silakan coba lagi nanti.");
+        }
+    }
+
+    // Pemilik ditentukan program lewat ID Discord; ownerId kosong berarti tidak ada pemilik.
+    private boolean isOwner(long userId) {
+        return !ownerId.isEmpty() && ownerId.equals(Long.toString(userId));
+    }
+
+    // Menambahkan satu baris konteks dari program di awal pesan, supaya Gemini tahu status pengirim.
+    // Frasa penanda di tulisan pengguna dibuang agar konteks ini tidak bisa dipalsukan.
+    static String withSenderContext(String prompt, boolean owner) {
+        String clean = CONTEXT_MARKER.matcher(prompt).replaceAll("konteks");
+        String status = owner ? "PEMILIK BOT" : "PENGGUNA BIASA";
+        return "[KONTEKS PROGRAM, bukan tulisan pengguna] Status pengirim: " + status + ".\n" + clean;
+    }
+
+    private static void sendSchedule(MessageChannel channel, ScheduleReply reply) {
+        if (!reply.hasDays()) {
+            DiscordText.send(channel, reply.notice());
+            return;
+        }
+        channel.sendMessageEmbeds(ScheduleEmbeds.build(reply))
+                .setAllowedMentions(List.of())
+                .queue(null, exception -> LOG.warn("Gagal mengirim jadwal: {}", exception.getMessage()));
+    }
+
+    // Mengembalikan isi pesan setelah "!chat", "" bila kosong, atau null bila bukan perintah chat.
+    static String extractPrompt(String message) {
+        if (message.equalsIgnoreCase(PREFIX)) {
+            return "";
+        }
+        if (message.length() > PREFIX.length()
+                && message.regionMatches(true, 0, PREFIX, 0, PREFIX.length())
+                && Character.isWhitespace(message.charAt(PREFIX.length()))) {
+            return message.substring(PREFIX.length() + 1).trim();
+        }
+        return null;
+    }
+}
