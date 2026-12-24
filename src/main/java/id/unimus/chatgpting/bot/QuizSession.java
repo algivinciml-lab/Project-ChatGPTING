@@ -1,5 +1,6 @@
 package id.unimus.chatgpting.bot;
 
+import id.unimus.chatgpting.gemini.QuizQuestion;
 import net.dv8tion.jda.api.interactions.InteractionHook;
 
 import java.util.ArrayList;
@@ -13,17 +14,27 @@ final class QuizSession {
 
     final String id = UUID.randomUUID().toString();
     final String topic;
-    final List<String> askedQuestions = new ArrayList<>();
+    // Semua soal dibuat di awal (generated upfront), jawaban pengguna dicatat berurutan.
+    volatile List<QuizQuestion> questions = List.of();
+    final List<String> answers = new ArrayList<>();
     volatile InteractionHook hook;
     volatile ScheduledFuture<?> timeout;
     volatile int number;
-    volatile int correctCount;
     // true selama bot sibuk (membuat soal / memproses jawaban), tombol diabaikan.
     volatile boolean busy = true;
-    volatile String lastResult;
 
     QuizSession(String topic) {
         this.topic = topic;
+    }
+
+    int correctCount() {
+        int correct = 0;
+        for (int i = 0; i < answers.size(); i++) {
+            if (answers.get(i).equals(questions.get(i).correctAnswer())) {
+                correct++;
+            }
+        }
+        return correct;
     }
 
     void cancelTimeout() {

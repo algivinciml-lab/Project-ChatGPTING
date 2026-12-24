@@ -1,6 +1,8 @@
 package id.unimus.chatgpting.bot;
 
 import id.unimus.chatgpting.gemini.ChatService;
+import id.unimus.chatgpting.gemini.ImageData;
+import net.dv8tion.jda.api.entities.Message;
 import id.unimus.chatgpting.schedule.ScheduleReply;
 import id.unimus.chatgpting.schedule.ScheduleService;
 import id.unimus.chatgpting.storage.UserStore;
@@ -11,6 +13,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
@@ -23,6 +28,8 @@ final class ChatListener extends ListenerAdapter {
     private static final Logger LOG = LoggerFactory.getLogger(ChatListener.class);
     private static final String PREFIX = "!chat";
     private static final int MAX_INPUT_LENGTH = 1500;
+    private static final int MAX_IMAGE_BYTES = 7 * 1024 * 1024;
+    private static final Set<String> IMAGE_TYPES = Set.of("image/png", "image/jpeg", "image/webp");
     // Frasa penanda konteks dari program; dibuang dari tulisan pengguna agar tidak bisa dipalsukan.
     private static final Pattern CONTEXT_MARKER = Pattern.compile("(?i)konteks\\s+program");
 
@@ -52,6 +59,18 @@ final class ChatListener extends ListenerAdapter {
         }
 
         MessageChannel channel = event.getChannel();
+        Message.Attachment image = event.getMessage().getAttachments().stream()
+                .filter(Message.Attachment::isImage)
+                .findFirst().orElse(null);
+        if (image != null) {
+            if (!IMAGE_TYPES.contains(String.valueOf(image.getContentType())) || image.getSize() > MAX_IMAGE_BYTES) {
+                DiscordText.send(channel, "Gambar harus PNG, JPG, atau WEBP dan maksimal 7 MB.");
+                return;
+            }
+            if (prompt.isBlank()) {
+                prompt = "Jelaskan gambar ini.";
+            }
+        }
         if (prompt.isBlank()) {
             DiscordText.send(channel, "Gunakan `!chat <pesan>` untuk memulai percakapan.");
             return;
@@ -75,13 +94,16 @@ final class ChatListener extends ListenerAdapter {
         }
 
         String conversationId = event.getGuild().getId() + ":" + channel.getId() + ":" + userId;
-        worker.submit(() -> respond(channel, conversationId, userId, prompt));
+        String finalPrompt = prompt;
+        worker.submit(() -> respond(channel, conversationId, userId, finalPrompt, image));
     }
 
-    private void respond(MessageChannel channel, String conversationId, long userId, String prompt) {
+    private void respond(MessageChannel channel, String conversationId, long userId, String prompt,
+                         Message.Attachment image) {
         Optional<ScheduleReply> schedule;
         try {
-            schedule = scheduleService.answer(prompt, userId);
+            // Pertanyaan dengan gambar langsung ke Gemini, bukan ke jadwal.
+            schedule = image != null ? Optional.empty() : scheduleService.answer(prompt, userId);
         } catch (IOException | IllegalArgumentException exception) {
             LOG.error("Gagal membaca jadwal kuliah", exception);
             DiscordText.send(channel, "Jadwal kuliah tidak dapat dibaca. Periksa file jadwal.");
@@ -95,7 +117,7 @@ final class ChatListener extends ListenerAdapter {
         channel.sendTyping().queue(null, exception -> LOG.debug("Gagal mengirim status mengetik", exception));
         try {
             String message = withSenderContext(prompt, isOwner(userId));
-            DiscordText.send(channel, chatService.reply(conversationId, message));
+            DiscordText.send(channel, chatService.reply(conversationId, message, download(image)));
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             LOG.warn("Chat Gemini terhenti", exception);
@@ -103,6 +125,16 @@ final class ChatListener extends ListenerAdapter {
         } catch (Exception exception) {
             LOG.error("Gagal meminta respons chat Gemini", exception);
             DiscordText.send(channel, "Chat gagal diproses. Silakan coba lagi nanti.");
+        }
+    }
+
+    // Mengunduh (download) gambar dari Discord; null jika tidak ada gambar.
+    private static ImageData download(Message.Attachment image) throws Exception {
+        if (image == null) {
+            return null;
+        }
+        try (InputStream stream = image.getProxy().download().get(20, TimeUnit.SECONDS)) {
+            return new ImageData(image.getContentType(), stream.readAllBytes());
         }
     }
 

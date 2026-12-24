@@ -3,6 +3,8 @@ package id.unimus.chatgpting.bot;
 import id.unimus.chatgpting.Config;
 import id.unimus.chatgpting.gemini.ChatService;
 import id.unimus.chatgpting.gemini.GeminiClient;
+import id.unimus.chatgpting.lyrics.MusixmatchClient;
+import id.unimus.chatgpting.gemini.TavilySearch;
 import id.unimus.chatgpting.schedule.ScheduleService;
 import id.unimus.chatgpting.storage.Database;
 import id.unimus.chatgpting.storage.QuizStore;
@@ -33,7 +35,7 @@ public final class ChatGPTINGBot {
 
         quizController = new QuizController(users, quizzes, gemini, worker);
         commandListener = new CommandListener(config, users, quizController);
-        chatListener = new ChatListener(users, new ChatService(gemini), schedule, worker,
+        chatListener = new ChatListener(users, new ChatService(gemini, new TavilySearch(config.tavilyApiKey())), schedule, worker,
                 config.scheduleOwnerId());
     }
 
@@ -41,7 +43,10 @@ public final class ChatGPTINGBot {
         JDA instance = JDABuilder.createDefault(config.discordBotToken())
                 .enableIntents(GatewayIntent.GUILD_MESSAGES, GatewayIntent.MESSAGE_CONTENT)
                 .setActivity(Activity.playing("/kuis | !chat"))
-                .addEventListeners(commandListener, quizController, chatListener)
+                .setRawEventsEnabled(true)
+                .addEventListeners(commandListener, quizController, chatListener,
+                        new NowPlayingListener(config.jockieBotIds(),
+                                new MusixmatchClient(config.musixmatchApiKey()), worker))
                 .build()
                 .awaitReady();
 

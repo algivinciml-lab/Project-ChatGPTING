@@ -21,20 +21,29 @@ final class QuizEmbeds {
         for (String key : ANSWER_KEYS) {
             embed.addField("Pilihan " + key, shorten(quiz.options().get(key), 500), false);
         }
-        if (session.lastResult != null) {
-            embed.addField("Soal sebelumnya", shorten(session.lastResult, 1024), false);
-        }
-        return embed.setFooter("Materi: " + session.topic).build();
+        return embed.setFooter("Materi: " + shorten(session.topic, 100)).build();
     }
 
-    static MessageEmbed result(QuizSession session, String status) {
-        return new EmbedBuilder()
+    // summary (rangkuman): semua jawaban benar/salah. Batas embed Discord 6000 karakter.
+    static MessageEmbed summary(QuizSession session, String title, String note) {
+        EmbedBuilder embed = new EmbedBuilder()
                 .setColor(COLOR)
-                .setTitle(status)
-                .setDescription(shorten(session.lastResult, 2000))
-                .addField("Benar", session.correctCount + " dari " + session.number + " soal", false)
-                .setFooter("Materi: " + session.topic)
-                .build();
+                .setTitle(title)
+                .setDescription(note + "Benar **" + session.correctCount() + "** dari "
+                        + session.answers.size() + " soal terjawab.")
+                .setFooter("Materi: " + shorten(session.topic, 100));
+        for (int i = 0; i < session.answers.size(); i++) {
+            QuizQuestion quiz = session.questions.get(i);
+            String chosen = session.answers.get(i);
+            boolean correct = chosen.equals(quiz.correctAnswer());
+            String value = shorten(quiz.question(), 140)
+                    + "\nJawabanmu: **" + chosen + ".** " + shorten(quiz.options().get(chosen), 60)
+                    + (correct ? "" : "\nBenar: **" + quiz.correctAnswer() + ".** "
+                            + shorten(quiz.options().get(quiz.correctAnswer()), 60))
+                    + "\n_" + shorten(quiz.explanation(), 120) + "_";
+            embed.addField((correct ? "✅" : "❌") + " Soal " + (i + 1), value, false);
+        }
+        return embed.build();
     }
 
     static MessageEmbed notice(String title, String description) {
@@ -45,7 +54,7 @@ final class QuizEmbeds {
                 .build();
     }
 
-    private static String shorten(String text, int limit) {
+    static String shorten(String text, int limit) {
         return text.length() <= limit ? text : text.substring(0, limit - 3) + "...";
     }
 }

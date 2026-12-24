@@ -7,6 +7,7 @@ import id.unimus.chatgpting.storage.UserStore;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
+import net.dv8tion.jda.api.interactions.InteractionHook;
 import net.dv8tion.jda.api.interactions.components.ActionRow;
 import net.dv8tion.jda.api.interactions.components.buttons.Button;
 import org.slf4j.Logger;
@@ -15,7 +16,6 @@ import org.slf4j.LoggerFactory;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -82,7 +82,7 @@ final class QuizController extends ListenerAdapter {
 
         event.deferReply().queue(hook -> {
             session.hook = hook;
-            worker.submit(() -> sendNextQuestion(userId, session));
+            worker.submit(() -> prepareQuiz(userId, session));
         }, exception -> {
             LOG.warn("Gagal memulai kuis: {}", exception.getMessage());
             sessions.remove(userId, session);
@@ -103,62 +103,69 @@ final class QuizController extends ListenerAdapter {
             return;
         }
 
-        String answer = parts[3];
-        synchronized (session) {
-            if (sessions.get(userId) != session || session.busy
-                    || !parts[2].equals(Integer.toString(session.number))) {
-                Replies.ephemeral(event, "Soal ini sudah dijawab.");
-                return;
-            }
-
-            try {
-                Optional<QuizStore.Submission> submission = quizzes.submit(userId, answer);
-                if (submission.isEmpty()) {
-                    endSession(userId, session);
-                    Replies.ephemeral(event, "Kuis aktif tidak ditemukan. Mulai lagi dengan `/kuis`.");
-                    return;
-                }
-
-                QuizStore.Submission result = submission.get();
-                session.busy = true;
-                session.cancelTimeout();
-                if (result.correct()) {
-                    session.correctCount++;
-                }
-                session.lastResult = (result.correct() ? "✅ Benar!" : "❌ Belum tepat.")
-                        + " Anda memilih **" + answer + "**, jawaban benar **"
-                        + result.correctAnswer() + "**.\n" + result.explanation();
-            } catch (SQLException exception) {
-                LOG.error("Gagal memeriksa jawaban", exception);
-                Replies.ephemeral(event, "Jawaban belum dapat diproses. Silakan coba lagi.");
-                return;
-            }
-            session.hook = event.getHook();
-        }
-
-        boolean finished = session.number >= QuizSession.TOTAL_QUESTIONS;
-        String status = finished ? "🏁 Kuis selesai!" : "⏳ Membuat soal berikutnya...";
-        event.editMessageEmbeds(QuizEmbeds.result(session, status))
-                .setComponents()
-                .queue(hook -> {
-                    if (finished) {
-                        endSession(userId, session);
-                    } else {
-                        worker.submit(() -> sendNextQuestion(userId, session));
-                    }
-                }, exception -> {
-                    LOG.warn("Gagal memperbarui pesan kuis: {}", exception.getMessage());
-                    endSession(userId, session);
-                });
+        // Balas Discord dulu (batas 3 detik), baru proses jawaban. Ini mencegah error 10062.
+        event.deferEdit().queue(
+                hook -> worker.submit(() -> processAnswer(userId, session, parts[2], parts[3], hook)),
+                exception -> LOG.warn("Gagal menerima klik tombol: {}", exception.getMessage()));
     }
 
-    private void sendNextQuestion(long userId, QuizSession session) {
+    private void processAnswer(long userId, QuizSession session, String number, String answer,
+                               InteractionHook hook) {
+        synchronized (session) {
+            // Klik ganda (double click) atau soal lama diabaikan.
+            if (sessions.get(userId) != session || session.busy
+                    || !number.equals(Integer.toString(session.number))) {
+                return;
+            }
+            try {
+                if (quizzes.submit(userId, answer).isEmpty()) {
+                    endSession(userId, session);
+                    hook.sendMessage("Kuis aktif tidak ditemukan. Mulai lagi dengan `/kuis`.")
+                            .setEphemeral(true).queue();
+                    return;
+                }
+            } catch (SQLException exception) {
+                LOG.error("Gagal memeriksa jawaban", exception);
+                hook.sendMessage("Jawaban belum dapat diproses. Silakan coba lagi.")
+                        .setEphemeral(true).queue();
+                return;
+            }
+            session.busy = true;
+            session.cancelTimeout();
+            session.answers.add(answer);
+            session.hook = hook;
+        }
+
+        if (session.answers.size() >= QuizSession.TOTAL_QUESTIONS) {
+            session.hook.editOriginalEmbeds(QuizEmbeds.summary(session, "🏁 Kuis selesai!", ""))
+                    .setComponents()
+                    .queue(null, failure -> LOG.warn("Gagal mengirim hasil: {}", failure.getMessage()));
+            endSession(userId, session);
+        } else {
+            showQuestion(userId, session);
+        }
+    }
+
+    // Membuat 10 soal sekaligus (all at once), supaya pindah soal cepat.
+    private void prepareQuiz(long userId, QuizSession session) {
         try {
-            QuizQuestion quiz = gemini.generateQuiz(session.topic, List.copyOf(session.askedQuestions));
+            session.questions = gemini.generateQuizSet(session.topic, QuizSession.TOTAL_QUESTIONS);
+        } catch (Exception exception) {
+            if (exception instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            fail(userId, session, exception);
+            return;
+        }
+        showQuestion(userId, session);
+    }
+
+    private void showQuestion(long userId, QuizSession session) {
+        try {
+            QuizQuestion quiz = session.questions.get(session.answers.size());
             synchronized (session) {
                 quizzes.save(userId, session.topic, quiz);
-                session.askedQuestions.add(quiz.question());
-                session.number++;
+                session.number = session.answers.size() + 1;
             }
 
             int number = session.number;
@@ -172,18 +179,19 @@ final class QuizController extends ListenerAdapter {
                         LOG.warn("Gagal mengirim soal: {}", exception.getMessage());
                         discard(userId, session);
                     });
-        } catch (Exception exception) {
-            if (exception instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-            LOG.error("Gagal membuat kuis", exception);
-            session.hook.editOriginalEmbeds(QuizEmbeds.notice("Kuis dihentikan",
-                            "Soal gagal dibuat. Benar: " + session.correctCount
-                                    + " dari " + session.number + " soal."))
-                    .setComponents()
-                    .queue(null, failure -> LOG.warn("Gagal mengakhiri kuis: {}", failure.getMessage()));
-            discard(userId, session);
+        } catch (SQLException exception) {
+            fail(userId, session, exception);
         }
+    }
+
+    private void fail(long userId, QuizSession session, Exception exception) {
+        LOG.error("Gagal membuat kuis", exception);
+        session.hook.editOriginalEmbeds(QuizEmbeds.notice("Kuis dihentikan",
+                        "Soal gagal dibuat. Benar: " + session.correctCount()
+                                + " dari " + session.answers.size() + " soal."))
+                .setComponents()
+                .queue(null, failure -> LOG.warn("Gagal mengakhiri kuis: {}", failure.getMessage()));
+        discard(userId, session);
     }
 
     private void startTimeout(long userId, QuizSession session, int number) {
@@ -199,9 +207,8 @@ final class QuizController extends ListenerAdapter {
                     }
                     session.busy = true;
                 }
-                session.hook.editOriginalEmbeds(QuizEmbeds.notice("⏱️ Kuis berakhir",
-                                "Tidak ada aktivitas selama " + ANSWER_TIMEOUT_SECONDS + " detik. Benar: "
-                                        + session.correctCount + " dari " + (number - 1) + " soal terjawab."))
+                session.hook.editOriginalEmbeds(QuizEmbeds.summary(session, "⏱️ Kuis berakhir",
+                                "Tidak ada aktivitas selama " + ANSWER_TIMEOUT_SECONDS + " detik. "))
                         .setComponents()
                         .queue(null, failure -> LOG.warn("Gagal mengakhiri kuis: {}", failure.getMessage()));
                 discard(userId, session);
