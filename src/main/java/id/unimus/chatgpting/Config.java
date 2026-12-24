@@ -14,7 +14,6 @@ public record Config(
         Path schedulePath,
         String scheduleOwnerId,
         String tavilyApiKey,
-        String musixmatchApiKey,
         String jockieBotIds) {
 
     private static final String DEFAULT_MODEL = "gemini-3.5-flash-lite";
@@ -36,7 +35,6 @@ public record Config(
                 Path.of(optional(dotenv, "JADWAL_PATH", DEFAULT_SCHEDULE)),
                 optional(dotenv, "JADWAL_OWNER_ID", ""),
                 optional(dotenv, "TAVILY_API_KEY", ""),
-                optional(dotenv, "MUSIXMATCH_API_KEY", ""),
                 optional(dotenv, "JOCKIE_BOT_IDS", ""));
     }
 
