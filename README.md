@@ -20,6 +20,10 @@ Salin `.env.example` menjadi `.env` di folder project, lalu isi. Environment var
 | `QUIZ_VERIFICATION_CODE` | Ya | Kode untuk `/verifikasi`. |
 | `GEMINI_MODEL` | Tidak | Default `gemini-3.5-flash-lite`. |
 | `DATABASE_PATH` | Tidak | Default `data/quiz.db`. |
+| `JADWAL_PATH` | Tidak | Default `data/jadwal.txt`. |
+| `JADWAL_OWNER_ID` | Tidak | ID Discord pemilik. Kosong = fitur jadwal nonaktif. |
+| `TAVILY_API_KEY` | Tidak | Mengaktifkan pencarian web di `!chat`. |
+| `JOCKIE_BOT_IDS` | Tidak | ID bot Jockie (pisahkan koma) untuk fitur lirik. |
 
 Jangan commit `.env` (sudah ada di `.gitignore`).
 
@@ -45,8 +49,11 @@ Undang bot dengan scope `bot` dan `applications.commands`, dan aktifkan **Messag
 ```
 src/main/java/id/unimus/chatgpting/
   Main.java, Config.java
-  bot/      ChatGPTINGBot, CommandListener, QuizController, ChatListener, QuizSession, QuizEmbeds, DiscordText, Replies
-  gemini/   GeminiClient, ChatService, QuizQuestion, Turn
+  bot/      ChatGPTINGBot, CommandListener, QuizController, ChatListener, QuizSession, QuizEmbeds, DiscordText, Replies,
+            NowPlayingListener, LyricFormatter, ScheduleEmbeds
+  gemini/   GeminiClient, ChatService, TavilySearch, MathText, ImageData, QuizQuestion, Turn
+  lyrics/   LrclibClient
+  schedule/ Schedule, ScheduleService, ScheduleQuery, ScheduleReply, ScheduleEntry, DayNames
   storage/  Database, UserStore, QuizStore
 src/main/resources/chatgpting-rules.txt   (system instruction untuk Gemini)
 ```

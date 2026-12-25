@@ -136,10 +136,13 @@ class ScheduleTest {
         Files.writeString(file, SAMPLE);
         Clock clock = Clock.fixed(Instant.parse("2026-12-14T03:00:00Z"), ZoneId.of("UTC"));
 
-        ScheduleService open = new ScheduleService(file, "", clock);
+        ScheduleService open = new ScheduleService(file, "1", clock);
         assertEquals("Senin", open.answer("jadwal kuliah hari ini", 1L).orElseThrow().days().get(0).label());
         assertEquals(Optional.empty(), open.answer("halo", 1L));
         assertEquals(Optional.empty(), open.answer("siapa yang berhak mengakses jadwal kuliah?", 1L));
+
+        ScheduleService unset = new ScheduleService(file, "", clock);
+        assertFalse(unset.answer("jadwal kuliah", 1L).orElseThrow().hasDays());
 
         ScheduleService restricted = new ScheduleService(file, "42", clock);
         ScheduleReply denied = restricted.answer("jadwal kuliah", 1L).orElseThrow();
@@ -150,7 +153,7 @@ class ScheduleTest {
 
     @Test
     void missingFileMeansNotFilledYet() throws Exception {
-        ScheduleService service = new ScheduleService(temporaryDirectory.resolve("tidak-ada.txt"), "");
+        ScheduleService service = new ScheduleService(temporaryDirectory.resolve("tidak-ada.txt"), "1");
 
         assertEquals("Jadwal kuliah belum diisi.", service.answer("jadwal kuliah", 1L).orElseThrow().notice());
     }

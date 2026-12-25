@@ -77,6 +77,8 @@ public final class GeminiClient {
         for (int attempt = 1; attempt <= MAX_QUIZ_ATTEMPTS; attempt++) {
             try {
                 return parseQuizSet(extractText(send(body)), total);
+            } catch (PermanentApiException exception) {
+                throw exception;
             } catch (IOException exception) {
                 lastError = exception;
                 LOG.warn("Gagal membuat soal (percobaan {}): {}", attempt, exception.getMessage());
@@ -154,9 +156,23 @@ public final class GeminiClient {
 
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            throw new IOException("Gemini API mengembalikan HTTP " + response.statusCode() + ".");
+            int status = response.statusCode();
+            String detail = response.body();
+            String message = "Gemini API mengembalikan HTTP " + status + ": "
+                    + detail.substring(0, Math.min(detail.length(), 300)).replace(apiKey, "***");
+            // 4xx (selain timeout dan rate limit) tidak akan berhasil walaupun diulang.
+            if (status >= 400 && status < 500 && status != 408 && status != 429) {
+                throw new PermanentApiException(message);
+            }
+            throw new IOException(message);
         }
         return response.body();
+    }
+
+    private static final class PermanentApiException extends IOException {
+        private PermanentApiException(String message) {
+            super(message);
+        }
     }
 
     private static String extractText(String responseBody) throws IOException {

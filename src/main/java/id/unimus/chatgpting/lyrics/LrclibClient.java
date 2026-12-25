@@ -31,11 +31,11 @@ public final class LrclibClient {
 
     /**
      * Mencari lagu berdasarkan judul dan artis.
-     * syncedLyrics diprioritaskan; plainLyrics menjadi fallback.
+     * Hasil yang judul atau artisnya tidak cocok dibuang.
      */
     public Optional<Lyrics> find(String title, String artist)
             throws IOException, InterruptedException {
-        String cleanTitle = title == null ? "" : title.trim();
+        String cleanTitle = stripExtras(title == null ? "" : title);
         String cleanArtist = artist == null ? "" : artist.trim();
 
         if (cleanTitle.isBlank()) {
@@ -101,6 +101,9 @@ public final class LrclibClient {
             }
 
             Lyrics candidate = parseLyrics(element.getAsJsonObject());
+            if (!matches(candidate, requestedTitle, requestedArtist)) {
+                continue;
+            }
             int score = score(candidate, requestedTitle, requestedArtist);
 
             if (best == null || score > bestScore) {
@@ -110,6 +113,30 @@ public final class LrclibClient {
         }
 
         return Optional.ofNullable(best);
+    }
+
+    // Membuang tambahan seperti "(Official Video)" atau "[Lyrics]" dari judul.
+    static String stripExtras(String title) {
+        String stripped = title.replaceAll(
+                "(?i)\\s*[(\\[][^)\\]]*(?:official|video|audio|lyrics?|lirik|remaster)[^)\\]]*[)\\]]", "").trim();
+        return stripped.isEmpty() ? title.trim() : stripped;
+    }
+
+    static boolean matches(Lyrics lyrics, String requestedTitle, String requestedArtist) {
+        return similar(lyrics.trackName(), requestedTitle)
+                && (requestedArtist.isBlank() || similar(lyrics.artistName(), requestedArtist));
+    }
+
+    // Sama, atau salah satunya memuat yang lain sebagai kata utuh.
+    private static boolean similar(String actual, String wanted) {
+        String first = normalize(actual);
+        String second = normalize(wanted);
+        if (first.isEmpty() || second.isEmpty()) {
+            return false;
+        }
+        String paddedFirst = " " + first + " ";
+        String paddedSecond = " " + second + " ";
+        return paddedFirst.contains(paddedSecond) || paddedSecond.contains(paddedFirst);
     }
 
     private static Lyrics parseLyrics(JsonObject object) {
@@ -185,7 +212,7 @@ public final class LrclibClient {
         String decomposed = Normalizer.normalize(value, Normalizer.Form.NFD);
         return decomposed.replaceAll("\\p{M}+", "")
                 .toLowerCase()
-                .replaceAll("[^a-z0-9]+", " ")
+                .replaceAll("[^\\p{L}\\p{N}]+", " ")
                 .trim()
                 .replaceAll("\\s+", " ");
     }
@@ -200,7 +227,8 @@ public final class LrclibClient {
             long id
     ) {
         public String text() {
-            return !syncedLyrics.isBlank() ? syncedLyrics : plainLyrics;
+            // plainLyrics diutamakan untuk ditampilkan: tanpa waktu dan pembagian baitnya lebih jelas.
+            return !plainLyrics.isBlank() ? plainLyrics : syncedLyrics;
         }
 
         public boolean isSynced() {

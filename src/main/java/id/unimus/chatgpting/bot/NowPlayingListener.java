@@ -10,6 +10,7 @@ import net.dv8tion.jda.api.utils.data.DataObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -30,13 +31,15 @@ final class NowPlayingListener extends ListenerAdapter {
     private static final Pattern PLAYING = Pattern.compile("(?i)started playing\\s+([^\\n]+)");
     private static final int EMBED_COLOR = 0x5865F2;
     private static final int LYRICS_LIMIT = 3800;
+    // Pengumuman lagu yang sama dalam jeda ini dianggap duplikat.
+    private static final long DUPLICATE_WINDOW_MILLIS = Duration.ofMinutes(2).toMillis();
 
     private final Set<String> jockieIds;
     private final LrclibClient lrclib;
     private final ExecutorService worker;
 
-    // Satu lagu yang terakhir terdeteksi per channel. Lagu yang sama tidak dikirim berulang.
-    private final Map<String, String> lastTrackByChannel = new ConcurrentHashMap<>();
+    // Lagu terakhir per channel, beserta waktu terdeteksinya.
+    private final Map<String, Detection> lastTrackByChannel = new ConcurrentHashMap<>();
 
     NowPlayingListener(String jockieBotIds, LrclibClient lrclib, ExecutorService worker) {
         this.jockieIds = Arrays.stream((jockieBotIds == null ? "" : jockieBotIds).split(","))
@@ -52,6 +55,13 @@ final class NowPlayingListener extends ListenerAdapter {
     }
 
     record Song(String title, String artist) {
+    }
+
+    private record Detection(String trackKey, long atMillis) {
+    }
+
+    static boolean isDuplicate(String previousKey, long previousMillis, String key, long nowMillis) {
+        return key.equals(previousKey) && nowMillis - previousMillis < DUPLICATE_WINDOW_MILLIS;
     }
 
     @Override
@@ -89,16 +99,19 @@ final class NowPlayingListener extends ListenerAdapter {
         String channelKey = guildId + ":" + channelId;
         String trackKey = normalize(song.title()) + "|" + normalize(song.artist());
 
-        String previousTrack = lastTrackByChannel.put(channelKey, trackKey);
-        if (trackKey.equals(previousTrack)) {
-            LOG.debug("Lagu yang sama masih aktif; Embed duplikat diabaikan: {}", song.title());
+        Detection detection = new Detection(trackKey, System.currentTimeMillis());
+        Detection previous = lastTrackByChannel.get(channelKey);
+        if (previous != null && isDuplicate(previous.trackKey(), previous.atMillis(),
+                trackKey, detection.atMillis())) {
+            LOG.debug("Pengumuman ganda; Embed duplikat diabaikan: {}", song.title());
             return;
         }
 
         LOG.info("Lagu baru terdeteksi dari Jockie: {} - {}",
                 song.title(), song.artist().isBlank() ? "Artis tidak diketahui" : song.artist());
 
-        worker.submit(() -> sendLyrics(channel, song, channelKey, trackKey));
+        lastTrackByChannel.put(channelKey, detection);
+        worker.submit(() -> sendLyrics(channel, song, channelKey, detection));
     }
 
     /**
@@ -139,12 +152,12 @@ final class NowPlayingListener extends ListenerAdapter {
                 : new Song(line.substring(0, by).trim(), line.substring(by + 4).trim()));
     }
 
-    private void sendLyrics(MessageChannel channel, Song song, String channelKey, String trackKey) {
+    private void sendLyrics(MessageChannel channel, Song song, String channelKey, Detection detection) {
         try {
             Optional<LrclibClient.Lyrics> result = lrclib.find(song.title(), song.artist());
 
             // Abaikan hasil lagu lama jika Jockie sudah mengumumkan lagu berikutnya.
-            if (!trackKey.equals(lastTrackByChannel.get(channelKey))) {
+            if (lastTrackByChannel.get(channelKey) != detection) {
                 return;
             }
 
@@ -154,16 +167,16 @@ final class NowPlayingListener extends ListenerAdapter {
                     .queue(
                             ignored -> LOG.info("Embed lirik LRCLIB dikirim untuk: {}", song.title()),
                             exception -> {
-                                lastTrackByChannel.remove(channelKey, trackKey);
+                                lastTrackByChannel.remove(channelKey, detection);
                                 LOG.warn("Gagal mengirim Embed lirik: {}", exception.getMessage());
                             }
                     );
         } catch (InterruptedException exception) {
-            lastTrackByChannel.remove(channelKey, trackKey);
+            lastTrackByChannel.remove(channelKey, detection);
             Thread.currentThread().interrupt();
             LOG.warn("Pencarian lirik LRCLIB terhenti.");
         } catch (Exception exception) {
-            lastTrackByChannel.remove(channelKey, trackKey);
+            lastTrackByChannel.remove(channelKey, detection);
             // Hindari mencetak URL atau detail request yang berpotensi sensitif.
             LOG.warn("Gagal mengambil lirik LRCLIB: {}", exception.getClass().getSimpleName());
         }
@@ -190,7 +203,7 @@ final class NowPlayingListener extends ListenerAdapter {
         } else if (lyrics.text().isBlank()) {
             embed.setDescription("Data lagu ditemukan, tetapi liriknya belum tersedia di LRCLIB.");
         } else {
-            embed.setDescription(QuizEmbeds.shorten(lyrics.text(), LYRICS_LIMIT));
+            embed.setDescription(LyricFormatter.format(lyrics.text(), LYRICS_LIMIT));
         }
 
         if (!lyrics.albumName().isBlank()) {
@@ -198,9 +211,7 @@ final class NowPlayingListener extends ListenerAdapter {
         }
 
         embed.addField("Sumber", "[LRCLIB](https://lrclib.net)", true);
-        embed.setFooter(lyrics.isSynced()
-                ? "Sumber lirik: LRCLIB · Synced lyrics"
-                : "Sumber lirik: LRCLIB · Plain lyrics");
+        embed.setFooter("✨ = bagian yang berulang · Sumber lirik: LRCLIB");
 
         return embed.build();
     }

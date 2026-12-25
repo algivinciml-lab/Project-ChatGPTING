@@ -20,7 +20,7 @@ public final class ScheduleService {
     private final String ownerId;
     private final Clock clock;
 
-    // ownerId kosong: semua pengguna terverifikasi boleh bertanya. Terisi: hanya pemilik itu.
+    // Jadwal bersifat pribadi: hanya ownerId yang boleh melihat. ownerId kosong berarti ditolak semua.
     public ScheduleService(Path path, String ownerId) {
         this(path, ownerId, Clock.system(ZONE));
     }
@@ -39,7 +39,11 @@ public final class ScheduleService {
         if (request.isEmpty()) {
             return Optional.empty();
         }
-        if (!ownerId.isEmpty() && !ownerId.equals(Long.toString(userId))) {
+        if (ownerId.isEmpty()) {
+            return Optional.of(ScheduleReply.notice(
+                    "Fitur jadwal belum aktif. Pemilik bot perlu mengisi JADWAL_OWNER_ID."));
+        }
+        if (!ownerId.equals(Long.toString(userId))) {
             return Optional.of(ScheduleReply.notice("Jadwal kuliah ini bersifat pribadi."));
         }
         return Optional.of(build(Schedule.load(path), request.get().days()));
