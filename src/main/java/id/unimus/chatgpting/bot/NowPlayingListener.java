@@ -191,8 +191,7 @@ final class NowPlayingListener extends ListenerAdapter {
                 .setTitle(QuizEmbeds.shorten(header, 250));
 
         if (result.isEmpty()) {
-            embed.setDescription("Lirik lagu ini belum ditemukan di LRCLIB.");
-            embed.setFooter("Sumber lirik: LRCLIB");
+            embed.setDescription("Lirik lagu ini belum ditemukan.");
             return embed.build();
         }
 
@@ -201,7 +200,7 @@ final class NowPlayingListener extends ListenerAdapter {
         if (lyrics.instrumental() && lyrics.text().isBlank()) {
             embed.setDescription("Lagu ini terdeteksi sebagai instrumental. Tidak ada lirik untuk ditampilkan.");
         } else if (lyrics.text().isBlank()) {
-            embed.setDescription("Data lagu ditemukan, tetapi liriknya belum tersedia di LRCLIB.");
+            embed.setDescription("Data lagu ditemukan, tetapi liriknya belum tersedia.");
         } else {
             embed.setDescription(LyricFormatter.format(lyrics.text(), LYRICS_LIMIT));
         }
@@ -210,8 +209,7 @@ final class NowPlayingListener extends ListenerAdapter {
             embed.addField("Album", QuizEmbeds.shorten(lyrics.albumName(), 250), true);
         }
 
-        embed.addField("Sumber", "[LRCLIB](https://lrclib.net)", true);
-        embed.setFooter("✨ = bagian yang berulang · Sumber lirik: LRCLIB");
+        embed.setFooter("✨ = bagian yang berulang");
 
         return embed.build();
     }

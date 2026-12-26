@@ -41,7 +41,7 @@ final class CommandListener extends ListenerAdapter {
         return List.of(
                 Commands.slash("verifikasi", "Verifikasi akun untuk menggunakan kuis.")
                         .addOption(OptionType.STRING, "kode", "Kode verifikasi.", true),
-                Commands.slash("kuis", "Mulai kuis 10 soal dengan bantuan Gemini.")
+                Commands.slash("kuis", "Mulai kuis 10 soal.")
                         .addOption(OptionType.STRING, "topik", "Topik kuis (2-100 karakter).", true),
                 Commands.slash("jawab", "Kirim jawaban untuk kuis aktif.")
                         .addOptions(answerOption),
