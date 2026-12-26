@@ -1,61 +1,39 @@
 # ChatGPTING
 
-Bot Discord berbahasa Indonesia dengan kuis pilihan ganda 10 soal dari Gemini, verifikasi pengguna, chat `!chat`, dan penyimpanan SQLite.
+ChatGPTING adalah bot Discord berbahasa Indonesia yang menggabungkan latihan kuis, obrolan, dan beberapa fitur pendukung sehari-hari dalam satu server.
 
-## Kebutuhan
+## Fitur
 
-- Java 21
-- Maven 3.9+
-- Token bot Discord dan API key Gemini
+- **Kuis pilihan ganda.** Pilih topik apa saja, lalu jawab 10 soal lewat tombol. Setiap soal punya batas waktu 60 detik.
+- **Skor.** Jumlah jawaban benar tersimpan dan bisa dilihat kapan saja.
+- **Obrolan.** Tanya jawab lewat `!chat`, termasuk rumus matematika.
+- **Baca gambar.** Lampirkan gambar di `!chat` untuk dijelaskan.
+- **Informasi terbaru.** Bot dapat mencari informasi di internet dan menyertakan sumbernya.
+- **Lirik otomatis.** Saat Jockie Music memutar lagu, liriknya muncul di channel yang sama.
+- **Jadwal kuliah.** Khusus untuk pemilik bot.
 
-## Konfigurasi
+## Perintah
 
-Salin `.env.example` menjadi `.env` di folder project, lalu isi. Environment variable sistem diprioritaskan.
+| Perintah | Fungsi |
+| --- | --- |
+| `/verifikasi` | Mengaktifkan akses dengan kode dari pemilik bot |
+| `/kuis` | Memulai kuis sesuai topik |
+| `/skor` | Melihat skor |
+| `/jawab` | Petunjuk cara menjawab kuis |
+| `!chat <pesan>` | Mengobrol dengan bot |
 
-| Nama | Wajib | Keterangan |
-| --- | --- | --- |
-| `DISCORD_BOT_TOKEN` | Ya | Token bot Discord. |
-| `DISCORD_BOT_ID` | Ya | ID user bot; dicocokkan saat bot mulai. |
-| `GEMINI_API_KEY` | Ya | API key Google Gemini. |
-| `QUIZ_VERIFICATION_CODE` | Ya | Kode untuk `/verifikasi`. |
-| `GEMINI_MODEL` | Tidak | Default `gemini-3.5-flash-lite`. |
-| `DATABASE_PATH` | Tidak | Default `data/quiz.db`. |
-| `JADWAL_PATH` | Tidak | Default `data/jadwal.txt`. |
-| `JADWAL_OWNER_ID` | Tidak | ID Discord pemilik. Kosong = fitur jadwal nonaktif. |
-| `TAVILY_API_KEY` | Tidak | Mengaktifkan pencarian web di `!chat`. |
-| `JOCKIE_BOT_IDS` | Tidak | ID bot Jockie (pisahkan koma) untuk fitur lirik. |
-
-Jangan commit `.env` (sudah ada di `.gitignore`).
+Kuis, skor, dan `!chat` memerlukan verifikasi terlebih dahulu. Lirik otomatis tidak memerlukannya.
 
 ## Menjalankan
+
+Dibutuhkan Java 21 dan Maven 3.9 atau lebih baru.
+
+1. Salin `.env.example` menjadi `.env`, lalu isi nilainya.
+2. Aktifkan **Message Content Intent** di Discord Developer Portal.
+3. Undang bot dengan scope `bot` dan `applications.commands`.
+4. Jalankan:
 
 ```powershell
 mvn clean package
 java -jar target\chatgpting-1.0.0.jar
 ```
-
-Undang bot dengan scope `bot` dan `applications.commands`, dan aktifkan **Message Content Intent** di Discord Developer Portal.
-
-## Perintah
-
-- `/verifikasi kode:<kode>` — mengaktifkan akses.
-- `/kuis topik:<topik>` — kuis 10 soal, jawab dengan tombol. Berakhir otomatis setelah 60 detik tanpa jawaban.
-- `/skor` — melihat jumlah jawaban benar.
-- `/jawab` — petunjuk bahwa jawaban diberikan lewat tombol.
-- `!chat <pesan>` — chat dengan ChatGPTING (butuh verifikasi; riwayat singkat disimpan di memori 30 menit).
-
-## Struktur
-
-```
-src/main/java/id/unimus/chatgpting/
-  Main.java, Config.java
-  bot/      ChatGPTINGBot, CommandListener, QuizController, ChatListener, QuizSession, QuizEmbeds, DiscordText, Replies,
-            NowPlayingListener, LyricFormatter, ScheduleEmbeds
-  gemini/   GeminiClient, ChatService, TavilySearch, MathText, ImageData, QuizQuestion, Turn
-  lyrics/   LrclibClient
-  schedule/ Schedule, ScheduleService, ScheduleQuery, ScheduleReply, ScheduleEntry, DayNames
-  storage/  Database, UserStore, QuizStore
-src/main/resources/chatgpting-rules.txt   (system instruction untuk Gemini)
-```
-
-`quiz.db` dari versi lama kompatibel: salin ke `data/quiz.db` agar skor dan verifikasi tetap ada.
