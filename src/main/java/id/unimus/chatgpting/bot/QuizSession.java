@@ -1,6 +1,8 @@
 package id.unimus.chatgpting.bot;
 
+import id.unimus.chatgpting.gemini.Material;
 import id.unimus.chatgpting.gemini.QuizQuestion;
+import net.dv8tion.jda.api.entities.Message;
 import net.dv8tion.jda.api.interactions.InteractionHook;
 
 import java.util.ArrayList;
@@ -8,12 +10,17 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ScheduledFuture;
 
-// Status satu kuis 10 soal milik satu pengguna (hanya di memori).
+// Status satu kuis milik satu pengguna (hanya di memori).
 final class QuizSession {
-    static final int TOTAL_QUESTIONS = 10;
+    // Pilihan jumlah soal pada /kuis (maksimal 50).
+    static final List<Integer> QUESTION_CHOICES = List.of(10, 20, 30, 40, 50);
 
     final String id = UUID.randomUUID().toString();
     final String topic;
+    final int total;
+    // File materi dari pengguna (null bila tidak ada); dilepas setelah soal jadi.
+    volatile Message.Attachment attachment;
+    volatile Material material;
     // Semua soal dibuat di awal (generated upfront), jawaban pengguna dicatat berurutan.
     volatile List<QuizQuestion> questions = List.of();
     final List<String> answers = new ArrayList<>();
@@ -23,8 +30,9 @@ final class QuizSession {
     // true selama bot sibuk (membuat soal / memproses jawaban), tombol diabaikan.
     volatile boolean busy = true;
 
-    QuizSession(String topic) {
+    QuizSession(String topic, int total) {
         this.topic = topic;
+        this.total = total;
     }
 
     int correctCount() {

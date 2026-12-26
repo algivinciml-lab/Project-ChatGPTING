@@ -9,6 +9,7 @@ import java.util.List;
 final class QuizEmbeds {
     static final List<String> ANSWER_KEYS = List.of("A", "B", "C", "D");
     private static final int COLOR = 0x5865F2;
+    static final int SUMMARY_PAGE_SIZE = 10;
 
     private QuizEmbeds() {
     }
@@ -16,7 +17,7 @@ final class QuizEmbeds {
     static MessageEmbed question(QuizSession session, QuizQuestion quiz) {
         EmbedBuilder embed = new EmbedBuilder()
                 .setColor(COLOR)
-                .setTitle("Soal " + session.number + "/" + QuizSession.TOTAL_QUESTIONS)
+                .setTitle("Soal " + session.number + "/" + session.total)
                 .setDescription(shorten(quiz.question(), 2000));
         for (String key : ANSWER_KEYS) {
             embed.addField("Pilihan " + key, shorten(quiz.options().get(key), 500), false);
@@ -24,15 +25,22 @@ final class QuizEmbeds {
         return embed.setFooter("Materi: " + shorten(session.topic, 100)).build();
     }
 
-    // summary (rangkuman): semua jawaban benar/salah. Batas embed Discord 6000 karakter.
-    static MessageEmbed summary(QuizSession session, String title, String note) {
+    static int summaryPages(QuizSession session) {
+        return Math.max(1, (session.answers.size() + SUMMARY_PAGE_SIZE - 1) / SUMMARY_PAGE_SIZE);
+    }
+
+    // summary (rangkuman): jawaban benar/salah, 10 soal per halaman karena batas embed Discord.
+    static MessageEmbed summary(QuizSession session, String title, String note, int page) {
         EmbedBuilder embed = new EmbedBuilder()
                 .setColor(COLOR)
                 .setTitle(title)
                 .setDescription(note + "Benar **" + session.correctCount() + "** dari "
                         + session.answers.size() + " soal terjawab.")
-                .setFooter("Materi: " + shorten(session.topic, 100));
-        for (int i = 0; i < session.answers.size(); i++) {
+                .setFooter("Materi: " + shorten(session.topic, 100)
+                        + " · Halaman " + (page + 1) + "/" + summaryPages(session));
+        int first = page * SUMMARY_PAGE_SIZE;
+        int end = Math.min(first + SUMMARY_PAGE_SIZE, session.answers.size());
+        for (int i = first; i < end; i++) {
             QuizQuestion quiz = session.questions.get(i);
             String chosen = session.answers.get(i);
             boolean correct = chosen.equals(quiz.correctAnswer());

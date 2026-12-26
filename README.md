@@ -4,7 +4,7 @@ ChatGPTING adalah bot Discord berbahasa Indonesia yang menggabungkan latihan kui
 
 ## Fitur
 
-- **Kuis pilihan ganda.** Pilih topik apa saja, lalu jawab 10 soal lewat tombol. Setiap soal punya batas waktu 60 detik.
+- **Kuis pilihan ganda.** Pilih topik apa saja, pilih jumlah soal (10, 20, 30, 40, atau 50), lalu jawab lewat tombol. Soal juga bisa dibuat dari file materi PDF, DOCX, atau PPTX. Setiap soal punya batas waktu 60 detik.
 - **Skor.** Jumlah jawaban benar tersimpan dan bisa dilihat kapan saja.
 - **Obrolan.** Tanya jawab lewat `!chat`, termasuk rumus matematika.
 - **Baca gambar.** Lampirkan gambar di `!chat` untuk dijelaskan.

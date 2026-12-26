@@ -74,6 +74,7 @@ public final class ChatService {
                 + "(pejabat atau pemegang jabatan, berita, harga, kurs, cuaca, hasil pertandingan, "
                 + "versi atau rilis terbaru), JANGAN jawab dari ingatan. Balas hanya satu baris: "
                 + SEARCH_MARKER + " <kata kunci pencarian>"
+                + "\nJika maksud pertanyaan belum jelas, jangan mencari; tanyakan dulu maksudnya."
                 : "\nPencarian web tidak aktif. Tetap jawab dari pengetahuanmu. Hanya untuk fakta yang bisa berubah, "
                 + "tambahkan satu kalimat bahwa info itu mungkin sudah usang.";
 

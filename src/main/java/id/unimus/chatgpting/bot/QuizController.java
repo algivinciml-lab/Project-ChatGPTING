@@ -1,6 +1,8 @@
 package id.unimus.chatgpting.bot;
 
 import id.unimus.chatgpting.gemini.GeminiClient;
+import id.unimus.chatgpting.gemini.Material;
+import id.unimus.chatgpting.gemini.MaterialReader;
 import id.unimus.chatgpting.gemini.QuizQuestion;
 import id.unimus.chatgpting.storage.QuizStore;
 import id.unimus.chatgpting.storage.UserStore;
@@ -10,9 +12,13 @@ import net.dv8tion.jda.api.hooks.ListenerAdapter;
 import net.dv8tion.jda.api.interactions.InteractionHook;
 import net.dv8tion.jda.api.interactions.components.ActionRow;
 import net.dv8tion.jda.api.interactions.components.buttons.Button;
+import net.dv8tion.jda.api.entities.Message;
+import net.dv8tion.jda.api.interactions.commands.OptionMapping;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
@@ -22,7 +28,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
-// Alur kuis 10 soal: mulai lewat /kuis, jawab lewat tombol, berakhir otomatis jika diam 60 detik.
+// Alur kuis: mulai lewat /kuis, jawab lewat tombol, berakhir otomatis jika diam 60 detik.
 final class QuizController extends ListenerAdapter {
     private static final Logger LOG = LoggerFactory.getLogger(QuizController.class);
     private static final int ANSWER_TIMEOUT_SECONDS = 60;
@@ -30,12 +36,17 @@ final class QuizController extends ListenerAdapter {
     private static final int MAX_TOPIC_LENGTH = 100;
     // Format ID tombol: kuis:<idSesi>:<nomorSoal>:<pilihan>
     private static final String BUTTON_PREFIX = "kuis";
+    // Tombol pindah halaman rangkuman: hasil:<idSesi>:<halaman>
+    private static final String PAGE_PREFIX = "hasil";
+    private static final int SUMMARY_KEEP_MINUTES = 30;
 
     private final UserStore users;
     private final QuizStore quizzes;
     private final GeminiClient gemini;
     private final ExecutorService worker;
     private final Map<Long, QuizSession> sessions = new ConcurrentHashMap<>();
+    // Rangkuman kuis selesai, disimpan sementara supaya halamannya bisa dibuka.
+    private final Map<String, Result> results = new ConcurrentHashMap<>();
     // Jawaban diproses di thread sendiri, supaya tidak antre di belakang chat atau pembuatan soal.
     private final ExecutorService answerWorker = Executors.newFixedThreadPool(2);
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
@@ -45,6 +56,9 @@ final class QuizController extends ListenerAdapter {
         this.quizzes = quizzes;
         this.gemini = gemini;
         this.worker = worker;
+    }
+
+    private record Result(long userId, QuizSession session, String title, String note) {
     }
 
     boolean hasSession(long userId) {
@@ -64,7 +78,27 @@ final class QuizController extends ListenerAdapter {
             return;
         }
 
-        QuizSession session = new QuizSession(topic);
+        int total = event.getOption("jumlah").getAsInt();
+        if (!QuizSession.QUESTION_CHOICES.contains(total)) {
+            Replies.ephemeral(event, "Pilih jumlah soal 10, 20, 30, 40, atau 50.");
+            return;
+        }
+
+        Message.Attachment attachment = event.getOption("materi", OptionMapping::getAsAttachment);
+        if (attachment != null) {
+            if (!MaterialReader.isSupported(attachment.getFileName())) {
+                Replies.ephemeral(event, "Format materi harus PDF, DOCX, atau PPTX. "
+                        + "File .doc atau .ppt lama simpan ulang dulu ke format baru.");
+                return;
+            }
+            if (attachment.getSize() > MaterialReader.MAX_FILE_BYTES) {
+                Replies.ephemeral(event, "Ukuran file materi maksimal 10 MB.");
+                return;
+            }
+        }
+
+        QuizSession session = new QuizSession(topic, total);
+        session.attachment = attachment;
         try {
             if (!users.isVerified(userId)) {
                 Replies.ephemeral(event, "Verifikasi dahulu dengan `/verifikasi`.");
@@ -95,6 +129,10 @@ final class QuizController extends ListenerAdapter {
     @Override
     public void onButtonInteraction(ButtonInteractionEvent event) {
         String[] parts = event.getComponentId().split(":");
+        if (parts.length == 3 && parts[0].equals(PAGE_PREFIX)) {
+            showPage(event, parts[1], parts[2]);
+            return;
+        }
         if (parts.length != 4 || !parts[0].equals(BUTTON_PREFIX)) {
             return;
         }
@@ -169,20 +207,73 @@ final class QuizController extends ListenerAdapter {
             session.hook = hook;
         }
 
-        if (session.answers.size() >= QuizSession.TOTAL_QUESTIONS) {
-            session.hook.editOriginalEmbeds(QuizEmbeds.summary(session, "🏁 Kuis selesai!", ""))
-                    .setComponents()
-                    .queue(null, failure -> LOG.warn("Gagal mengirim hasil: {}", failure.getMessage()));
+        if (session.answers.size() >= session.total) {
+            showSummary(userId, session, "🏁 Kuis selesai!", "");
             endSession(userId, session);
         } else {
             showQuestion(userId, session);
         }
     }
 
-    // Membuat 10 soal sekaligus (all at once), supaya pindah soal cepat.
+    private void showSummary(long userId, QuizSession session, String title, String note) {
+        Result result = new Result(userId, session, title, note);
+        if (QuizEmbeds.summaryPages(session) > 1) {
+            results.put(session.id, result);
+            timer.schedule(() -> results.remove(session.id), SUMMARY_KEEP_MINUTES, TimeUnit.MINUTES);
+        }
+        session.hook.editOriginalEmbeds(QuizEmbeds.summary(session, title, note, 0))
+                .setComponents(pageButtons(session, 0))
+                .queue(null, failure -> LOG.warn("Gagal mengirim hasil: {}", failure.getMessage()));
+    }
+
+    private static List<ActionRow> pageButtons(QuizSession session, int page) {
+        int pages = QuizEmbeds.summaryPages(session);
+        if (pages <= 1) {
+            return List.of();
+        }
+        String prefix = PAGE_PREFIX + ":" + session.id + ":";
+        return List.of(ActionRow.of(
+                Button.secondary(prefix + (page - 1), "◀ Sebelumnya").withDisabled(page == 0),
+                Button.secondary(prefix + (page + 1), "Berikutnya ▶").withDisabled(page == pages - 1)));
+    }
+
+    private void showPage(ButtonInteractionEvent event, String sessionId, String pageText) {
+        Result result = results.get(sessionId);
+        if (result == null) {
+            Replies.ephemeral(event, "Rangkuman ini sudah kedaluwarsa.");
+            return;
+        }
+        if (result.userId() != event.getUser().getIdLong()) {
+            Replies.ephemeral(event, "Rangkuman ini bukan milik Anda.");
+            return;
+        }
+        int page = Integer.parseInt(pageText);
+        event.editMessageEmbeds(QuizEmbeds.summary(result.session(), result.title(), result.note(), page))
+                .setComponents(pageButtons(result.session(), page))
+                .queue(null, failure -> LOG.warn("Gagal pindah halaman: {}", failure.getMessage()));
+    }
+
+    // Membuat semua soal di awal, supaya pindah soal cepat.
     private void prepareQuiz(long userId, QuizSession session) {
+        if (session.attachment != null) {
+            try {
+                session.material = readMaterial(session.attachment);
+            } catch (Exception exception) {
+                if (exception instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
+                LOG.warn("Gagal membaca materi: {}", exception.toString());
+                String reason = exception instanceof IOException
+                        ? exception.getMessage() : "File gagal diunduh. Silakan coba lagi.";
+                session.hook.editOriginalEmbeds(QuizEmbeds.notice("Materi tidak bisa dipakai", reason))
+                        .queue();
+                discard(userId, session);
+                return;
+            }
+        }
         try {
-            session.questions = gemini.generateQuizSet(session.topic, QuizSession.TOTAL_QUESTIONS);
+            session.questions = gemini.generateQuizSet(session.topic, session.total, session.material,
+                    ready -> showProgress(session, ready));
         } catch (Exception exception) {
             if (exception instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
@@ -190,7 +281,26 @@ final class QuizController extends ListenerAdapter {
             fail(userId, session, exception);
             return;
         }
+        if (session.material != null && session.material.truncated()) {
+            session.hook.sendMessage("Materi sangat panjang, hanya bagian awalnya yang dipakai.")
+                    .setEphemeral(true).queue();
+        }
+        session.material = null;
         showQuestion(userId, session);
+    }
+
+    private static Material readMaterial(Message.Attachment attachment) throws Exception {
+        try (InputStream stream = attachment.getProxy().download().get(30, TimeUnit.SECONDS)) {
+            return MaterialReader.read(attachment.getFileName(),
+                    stream.readNBytes(MaterialReader.MAX_FILE_BYTES + 1));
+        }
+    }
+
+    private void showProgress(QuizSession session, int ready) {
+        if (ready < session.total) {
+            session.hook.editOriginal("⏳ Menyiapkan soal " + ready + "/" + session.total + "...")
+                    .queue(null, failure -> LOG.warn("Gagal mengirim progres: {}", failure.getMessage()));
+        }
     }
 
     private void showQuestion(long userId, QuizSession session) {
@@ -207,7 +317,9 @@ final class QuizController extends ListenerAdapter {
                     .map(key -> Button.primary(
                             BUTTON_PREFIX + ":" + session.id + ":" + number + ":" + key, key))
                     .toList();
+            // setContent("") menghapus teks progres pembuatan soal.
             session.hook.editOriginalEmbeds(QuizEmbeds.question(session, quiz))
+                    .setContent("")
                     .setComponents(ActionRow.of(buttons))
                     .queue(message -> startTimeout(userId, session, number), exception -> {
                         LOG.warn("Gagal mengirim soal: {}", exception.getMessage());
@@ -223,6 +335,7 @@ final class QuizController extends ListenerAdapter {
         session.hook.editOriginalEmbeds(QuizEmbeds.notice("Kuis dihentikan",
                         "Soal gagal dibuat. Benar: " + session.correctCount()
                                 + " dari " + session.answers.size() + " soal."))
+                .setContent("")
                 .setComponents()
                 .queue(null, failure -> LOG.warn("Gagal mengakhiri kuis: {}", failure.getMessage()));
         discard(userId, session);
@@ -242,10 +355,8 @@ final class QuizController extends ListenerAdapter {
                     }
                     session.busy = true;
                 }
-                session.hook.editOriginalEmbeds(QuizEmbeds.summary(session, "⏱️ Kuis berakhir",
-                                "Tidak ada aktivitas selama " + ANSWER_TIMEOUT_SECONDS + " detik. "))
-                        .setComponents()
-                        .queue(null, failure -> LOG.warn("Gagal mengakhiri kuis: {}", failure.getMessage()));
+                showSummary(userId, session, "⏱️ Kuis berakhir",
+                        "Tidak ada aktivitas selama " + ANSWER_TIMEOUT_SECONDS + " detik. ");
                 discard(userId, session);
             }, ANSWER_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         }

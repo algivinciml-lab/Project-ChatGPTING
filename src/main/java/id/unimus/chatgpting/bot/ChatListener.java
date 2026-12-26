@@ -3,6 +3,7 @@ package id.unimus.chatgpting.bot;
 import id.unimus.chatgpting.gemini.ChatService;
 import id.unimus.chatgpting.gemini.ImageData;
 import net.dv8tion.jda.api.entities.Message;
+import id.unimus.chatgpting.schedule.ScheduleClarifier;
 import id.unimus.chatgpting.schedule.ScheduleReply;
 import id.unimus.chatgpting.schedule.ScheduleService;
 import id.unimus.chatgpting.storage.UserStore;
@@ -38,6 +39,7 @@ final class ChatListener extends ListenerAdapter {
     private final ScheduleService scheduleService;
     private final ExecutorService worker;
     private final String ownerId;
+    private final ScheduleClarifier clarifier = new ScheduleClarifier();
 
     ChatListener(UserStore users, ChatService chatService, ScheduleService scheduleService,
                  ExecutorService worker, String ownerId) {
@@ -100,6 +102,15 @@ final class ChatListener extends ListenerAdapter {
 
     private void respond(MessageChannel channel, String conversationId, long userId, String prompt,
                          Message.Attachment image) {
+        if (image == null) {
+            ScheduleClarifier.Result checked = clarifier.check(userId, prompt);
+            if (checked.question() != null) {
+                DiscordText.send(channel, checked.question());
+                return;
+            }
+            prompt = checked.prompt();
+        }
+
         Optional<ScheduleReply> schedule;
         try {
             // Pertanyaan dengan gambar langsung ke Gemini, bukan ke jadwal.

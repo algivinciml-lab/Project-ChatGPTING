@@ -41,11 +41,20 @@ final class CommandListener extends ListenerAdapter {
         return List.of(
                 Commands.slash("verifikasi", "Verifikasi akun untuk menggunakan kuis.")
                         .addOption(OptionType.STRING, "kode", "Kode verifikasi.", true),
-                Commands.slash("kuis", "Mulai kuis 10 soal.")
-                        .addOption(OptionType.STRING, "topik", "Topik kuis (2-100 karakter).", true),
+                Commands.slash("kuis", "Mulai kuis pilihan ganda (10-50 soal).")
+                        .addOption(OptionType.STRING, "topik", "Topik atau nama materi (2-100 karakter).", true)
+                        .addOptions(questionCountOption())
+                        .addOption(OptionType.ATTACHMENT, "materi",
+                                "Opsional: file PDF, DOCX, atau PPTX (maks. 10 MB).", false),
                 Commands.slash("jawab", "Kirim jawaban untuk kuis aktif.")
                         .addOptions(answerOption),
                 Commands.slash("skor", "Lihat skor kuis Anda."));
+    }
+
+    private static OptionData questionCountOption() {
+        OptionData option = new OptionData(OptionType.INTEGER, "jumlah", "Jumlah soal.", true);
+        QuizSession.QUESTION_CHOICES.forEach(count -> option.addChoice(count + " soal", (long) count));
+        return option;
     }
 
     @Override
