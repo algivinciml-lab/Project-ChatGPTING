@@ -34,7 +34,7 @@ public final class GeminiClient {
     private static final int QUIZ_BATCH_SIZE = 10;
     // Soal cadangan per permintaan, untuk mengganti yang tersaring karena dobel.
     private static final int QUIZ_SPARE = 3;
-    // Berhenti bila sekian ronde berturut-turut tidak menghasilkan soal baru.
+    // Berhenti bila sekian ronde berturut-turut tanpa soal baru, atau berturut-turut gagal.
     private static final int MAX_STALE_ROUNDS = 3;
 
     private final String apiKey;
@@ -74,14 +74,17 @@ public final class GeminiClient {
 
     // Soal dibuat per 10 supaya permintaan besar tidak timeout. onProgress menerima jumlah soal jadi.
     // material boleh null (kuis dari topik saja).
-    // Hasil TIDAK berisi soal dobel. Jumlahnya bisa kurang dari total bila bahan soal sudah habis.
-    public List<QuizQuestion> generateQuizSet(String topic, int total, Material material,
+    // Hasil TIDAK berisi soal dobel. Jumlahnya bisa kurang dari total: bahan habis, atau API gagal
+    // (ditandai apiFailed supaya pengguna diberi alasan yang benar).
+    public QuizSet generateQuizSet(String topic, int total, Material material,
                                               IntConsumer onProgress)
             throws IOException, InterruptedException {
         List<QuizQuestion> questions = new ArrayList<>();
         IOException lastError = null;
         int staleRounds = 0;
-        while (questions.size() < total && staleRounds < MAX_STALE_ROUNDS) {
+        int failedRounds = 0;
+        while (questions.size() < total && staleRounds < MAX_STALE_ROUNDS
+                && failedRounds < MAX_STALE_ROUNDS) {
             int size = Math.min(QUIZ_BATCH_SIZE, total - questions.size()) + QUIZ_SPARE;
             int before = questions.size();
             try {
@@ -91,10 +94,14 @@ public final class GeminiClient {
                         questions.add(quiz);
                     }
                 }
+                failedRounds = 0;
             } catch (PermanentApiException exception) {
                 throw exception;
             } catch (IOException exception) {
                 lastError = exception;
+                failedRounds++;
+                LOG.warn("Ronde soal gagal ({}/{}): {}", failedRounds, MAX_STALE_ROUNDS, exception.getMessage());
+                continue;
             }
             if (questions.size() > before) {
                 staleRounds = 0;
@@ -107,7 +114,10 @@ public final class GeminiClient {
         if (questions.isEmpty()) {
             throw lastError != null ? lastError : new IOException("Tidak ada soal yang bisa dipakai.");
         }
-        return List.copyOf(questions);
+        return new QuizSet(List.copyOf(questions), failedRounds >= MAX_STALE_ROUNDS);
+    }
+
+    public record QuizSet(List<QuizQuestion> questions, boolean apiFailed) {
     }
 
     // Gagal jaringan atau JSON tidak valid dicoba ulang sampai 3 kali.

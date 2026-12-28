@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 final class QuizDeduplicator {
     // Kata, angka, atau simbol hitung. Tanda - dan / hanya dihitung bila di antara angka.
     private static final Pattern TOKEN = Pattern.compile(
-            "[\\p{L}\\p{N}]+|[+×÷*^=<>≤≥√∫∑−]|(?<=\\d\\s{0,3})[-/](?=\\s{0,3}\\d)");
+            "[\\p{L}\\p{N}]+|--|-=|[+×÷*^=<>≤≥√∫∑−&|!~%#]|(?<=\\d\\s{0,3})[-/](?=\\s{0,3}\\d)");
     // Kata umum yang tidak membedakan isi soal.
     private static final Set<String> STOPWORDS = Set.of(
             "apa", "yang", "di", "dalam", "ke", "dari", "untuk", "pada", "ini", "itu", "tersebut",
@@ -48,20 +48,30 @@ final class QuizDeduplicator {
         }
 
         double question = similarity(content(firstTokens), content(secondTokens));
-        if (question >= SAME_QUESTION) {
-            return true;
-        }
+        // Dua soal yang saling menukar kata (add/remove, int/float) menanyakan hal berbeda.
+        Set<String> firstWords = content(firstTokens);
+        Set<String> secondWords = content(secondTokens);
+        boolean swappedWord = !secondWords.containsAll(firstWords) && !firstWords.containsAll(secondWords);
 
         String firstAnswer = answer(first);
         String secondAnswer = answer(second);
         if (firstAnswer.equals(secondAnswer)) {
-            // Angka ("10", "30 menit") bisa sama secara kebetulan, jadi soalnya juga harus mirip.
+            // Angka, simbol, dan "benar/salah" bisa sama secara kebetulan.
             boolean loose = GENERIC_ANSWERS.contains(firstAnswer)
-                    || firstAnswer.isEmpty() || Character.isDigit(firstAnswer.charAt(0));
-            return !loose || question >= RELATED_QUESTION;
+                    || !Character.isLetter(firstAnswer.charAt(0));
+            return question >= RELATED_QUESTION && !(loose && swappedWord);
         }
-        return question >= RELATED_QUESTION && similarity(
-                content(tokens(firstAnswer)), content(tokens(secondAnswer))) >= SAME_ANSWER_WORDS;
+        // Jawaban berbeda kata: dobel hanya bila isi jawabannya tetap mirip.
+        if (similarity(letterWords(firstAnswer), letterWords(secondAnswer)) >= SAME_ANSWER_WORDS) {
+            return question >= RELATED_QUESTION;
+        }
+        return question >= SAME_QUESTION && !swappedWord;
+    }
+
+    private static Set<String> letterWords(String answer) {
+        Set<String> words = content(tokens(answer));
+        words.removeIf(word -> !Character.isLetter(word.charAt(0)));
+        return words;
     }
 
     // Teks jawaban benar yang sudah diseragamkan. Path "a/b/gemini/" dianggap sama dengan "gemini/".
@@ -73,7 +83,9 @@ final class QuizDeduplicator {
                 text = parts[parts.length - 1];
             }
         }
-        return String.join(" ", tokens(text));
+        String joined = String.join(" ", tokens(text));
+        // Jawaban berupa simbol saja ("[]", "?:") dipakai apa adanya supaya tidak dianggap kosong.
+        return joined.isEmpty() ? text : joined;
     }
 
     private static List<String> tokens(String text) {

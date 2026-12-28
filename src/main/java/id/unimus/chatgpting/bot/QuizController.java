@@ -271,9 +271,12 @@ final class QuizController extends ListenerAdapter {
                 return;
             }
         }
+        boolean apiFailed;
         try {
-            session.questions = gemini.generateQuizSet(session.topic, session.total, session.material,
+            GeminiClient.QuizSet quizSet = gemini.generateQuizSet(session.topic, session.total, session.material,
                     ready -> showProgress(session, ready));
+            session.questions = quizSet.questions();
+            apiFailed = quizSet.apiFailed();
         } catch (Exception exception) {
             if (exception instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
@@ -287,8 +290,10 @@ final class QuizController extends ListenerAdapter {
         }
         session.material = null;
         if (session.questions.size() < session.total) {
-            session.hook.sendMessage("Hanya " + session.questions.size() + " soal unik yang bisa dibuat dari "
-                            + session.total + ", supaya tidak ada soal dobel.")
+            String reason = apiFailed
+                    ? " soal yang berhasil dibuat karena ada gangguan saat menghubungi Gemini."
+                    : " soal unik yang bisa dibuat, supaya tidak ada soal dobel.";
+            session.hook.sendMessage("Hanya " + session.questions.size() + " dari " + session.total + reason)
                     .setEphemeral(true).queue();
             session.total = session.questions.size();
         }
