@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ScheduledFuture;
+import java.util.regex.Pattern;
 
 // Status satu kuis milik satu pengguna (hanya di memori).
 final class QuizSession {
@@ -17,6 +18,14 @@ final class QuizSession {
 
     final String id = UUID.randomUUID().toString();
     final String topic;
+    // Kata kunci topik matematika. Kuis dengan topik ini tidak diberi batas waktu.
+    private static final Pattern MATH_TOPIC = Pattern.compile("(?i)\\b(matematika|math|mtk|matdis|kalkulus|"
+            + "aljabar|geometri|trigonometri|statistika|probabilitas|aritmatika|aritmetika|integral|"
+            + "matriks|logaritma)\\b");
+
+    static boolean isMathTopic(String topic) {
+        return MATH_TOPIC.matcher(topic).find();
+    }
     // Bisa dikurangi bila soal unik yang tersedia lebih sedikit dari permintaan.
     volatile int total;
     // File materi dari pengguna (null bila tidak ada); dilepas setelah soal jadi.

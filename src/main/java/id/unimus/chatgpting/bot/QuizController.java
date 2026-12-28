@@ -20,6 +20,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.io.InputStream;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,6 +30,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 // Alur kuis: mulai lewat /kuis, jawab lewat tombol, berakhir otomatis jika diam 60 detik.
+// Kecuali topik matematika: tanpa batas waktu, diakhiri lewat tombol Berhenti.
 final class QuizController extends ListenerAdapter {
     private static final Logger LOG = LoggerFactory.getLogger(QuizController.class);
     private static final int ANSWER_TIMEOUT_SECONDS = 60;
@@ -38,6 +40,8 @@ final class QuizController extends ListenerAdapter {
     private static final String BUTTON_PREFIX = "kuis";
     // Tombol pindah halaman rangkuman: hasil:<idSesi>:<halaman>
     private static final String PAGE_PREFIX = "hasil";
+    // Isi tombol Berhenti (hanya untuk kuis tanpa batas waktu).
+    private static final String STOP_KEY = "STOP";
     private static final int SUMMARY_KEEP_MINUTES = 30;
 
     private final UserStore users;
@@ -152,7 +156,13 @@ final class QuizController extends ListenerAdapter {
         event.deferEdit().queue(
                 hook -> {
                     if (claimed) {
-                        answerWorker.submit(() -> processAnswer(userId, session, parts[3], hook));
+                        answerWorker.submit(() -> {
+                            if (STOP_KEY.equals(parts[3])) {
+                                stopQuiz(userId, session, hook);
+                            } else {
+                                processAnswer(userId, session, parts[3], hook);
+                            }
+                        });
                     }
                 },
                 exception -> {
@@ -213,6 +223,19 @@ final class QuizController extends ListenerAdapter {
         } else {
             showQuestion(userId, session);
         }
+    }
+
+    // Pengguna menekan Berhenti. Jawaban benar yang sudah didapat tetap masuk skor.
+    private void stopQuiz(long userId, QuizSession session, InteractionHook hook) {
+        synchronized (session) {
+            if (sessions.get(userId) != session) {
+                return;
+            }
+            // Hook baru dipakai karena token interaksi lama bisa kedaluwarsa (15 menit).
+            session.hook = hook;
+        }
+        showSummary(userId, session, "⏹️ Kuis dihentikan", "");
+        discard(userId, session);
     }
 
     private void showSummary(long userId, QuizSession session, String title, String note) {
@@ -328,10 +351,16 @@ final class QuizController extends ListenerAdapter {
                     .map(key -> Button.primary(
                             BUTTON_PREFIX + ":" + session.id + ":" + number + ":" + key, key))
                     .toList();
+            List<ActionRow> rows = new ArrayList<>();
+            rows.add(ActionRow.of(buttons));
+            if (QuizSession.isMathTopic(session.topic)) {
+                rows.add(ActionRow.of(Button.danger(
+                        BUTTON_PREFIX + ":" + session.id + ":" + number + ":" + STOP_KEY, "Berhenti")));
+            }
             // setContent("") menghapus teks progres pembuatan soal.
             session.hook.editOriginalEmbeds(QuizEmbeds.question(session, quiz))
                     .setContent("")
-                    .setComponents(ActionRow.of(buttons))
+                    .setComponents(rows)
                     .queue(message -> startTimeout(userId, session, number), exception -> {
                         LOG.warn("Gagal mengirim soal: {}", exception.getMessage());
                         discard(userId, session);
@@ -359,6 +388,9 @@ final class QuizController extends ListenerAdapter {
                 return;
             }
             session.cancelTimeout();
+            if (QuizSession.isMathTopic(session.topic)) {
+                return;
+            }
             session.timeout = timer.schedule(() -> {
                 synchronized (session) {
                     if (sessions.get(userId) != session || session.busy || session.number != number) {

@@ -70,6 +70,7 @@ Cara kerja kuis:
 - Setelah menjawab, bot langsung menampilkan soal berikutnya tanpa memberi tahu benar atau salah.
 - Setelah soal terakhir, bot menampilkan jumlah benar beserta semua jawaban benar/salah dan penjelasannya.
 - Jika pengguna tidak menjawab selama 60 detik, kuis berakhir otomatis. Jawaban benar yang sudah didapat tetap masuk skor.
+- Pengecualian: kuis dengan topik matematika (misalnya memakai kata matematika, kalkulus, aljabar, atau statistika) tidak punya batas waktu. Ada tombol Berhenti untuk mengakhirinya kapan saja.
 - Satu pengguna hanya boleh punya satu kuis aktif. Selesaikan dulu sebelum memulai yang baru.
 - Kuis TIDAK dibuat lewat !chat dan tidak bisa dimulai dengan kalimat biasa. Kuis hanya dimulai dengan perintah /kuis.
 
