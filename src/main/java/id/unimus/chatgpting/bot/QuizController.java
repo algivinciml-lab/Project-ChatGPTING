@@ -286,6 +286,12 @@ final class QuizController extends ListenerAdapter {
                     .setEphemeral(true).queue();
         }
         session.material = null;
+        if (session.questions.size() < session.total) {
+            session.hook.sendMessage("Hanya " + session.questions.size() + " soal unik yang bisa dibuat dari "
+                            + session.total + ", supaya tidak ada soal dobel.")
+                    .setEphemeral(true).queue();
+            session.total = session.questions.size();
+        }
         showQuestion(userId, session);
     }
 

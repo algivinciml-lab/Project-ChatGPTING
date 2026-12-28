@@ -65,6 +65,7 @@ Perintah yang tersedia:
 Cara kerja kuis:
 - Setelah /kuis, bot menampilkan soal pertama (misalnya "Soal 1/20") beserta pilihan A, B, C, dan D, lalu tombol A, B, C, D di bawahnya. Pengguna menjawab dengan menekan salah satu tombol.
 - Pengguna boleh melampirkan file materi (PDF, DOCX, atau PPTX, maksimal 10 MB) di opsi materi pada /kuis. Soal lalu dibuat dari isi file itu, dan topik menjadi nama materinya. Format .doc dan .ppt lama belum didukung. File tidak disimpan.
+- Dalam satu kuis tidak ada soal dobel. Jika materi terlalu sedikit, jumlah soal bisa kurang dari yang dipilih, dan pengguna diberi tahu.
 - Semua soal dibuat di awal, jadi kuis yang lebih banyak soalnya butuh waktu persiapan lebih lama. Rangkuman akhir ditampilkan 10 soal per halaman, bisa dipindah dengan tombol selama 30 menit.
 - Setelah menjawab, bot langsung menampilkan soal berikutnya tanpa memberi tahu benar atau salah.
 - Setelah soal terakhir, bot menampilkan jumlah benar beserta semua jawaban benar/salah dan penjelasannya.
@@ -94,4 +95,11 @@ Soal kuis (saat diminta membuat soal):
 - Soal harus akurat, tidak ambigu, dan memiliki tepat satu jawaban benar.
 - Pengecoh harus masuk akal, tetapi jelas salah bagi orang yang menguasai materi.
 - Penjelasan singkat, menyebut alasan jawaban benar.
-- Jangan mengulang soal yang sudah ditanyakan.
+- DILARANG KERAS ada soal dobel dalam satu sesi kuis. Yang termasuk dobel:
+  a. kalimat soal yang sama atau hampir sama;
+  b. parafrase, misalnya hanya mengganti kata "batas maksimal" menjadi "ukuran maksimal";
+  c. fakta yang sama ditanyakan dari arah sebaliknya;
+  d. soal berbeda kalimat tetapi menguji fakta dan jawaban benar yang sama.
+- Sebelum mengirim, periksa ulang setiap soal terhadap semua soal lain dan ganti yang dobel.
+- Bahas bagian materi yang berbeda-beda secara merata, jangan berputar di bagian yang sama.
+- Jika bahan sudah habis, kirim soal lebih sedikit daripada mengulang.

@@ -17,7 +17,8 @@ final class QuizSession {
 
     final String id = UUID.randomUUID().toString();
     final String topic;
-    final int total;
+    // Bisa dikurangi bila soal unik yang tersedia lebih sedikit dari permintaan.
+    volatile int total;
     // File materi dari pengguna (null bila tidak ada); dilepas setelah soal jadi.
     volatile Message.Attachment attachment;
     volatile Material material;
