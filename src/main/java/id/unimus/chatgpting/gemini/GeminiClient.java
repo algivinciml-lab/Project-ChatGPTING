@@ -82,6 +82,13 @@ public final class GeminiClient {
         JsonObject body = requestBody(List.of(new Turn("user", task)), generationConfig);
         body.getAsJsonArray("contents").get(0).getAsJsonObject().getAsJsonArray("parts")
                 .add(materialPart(material));
+        // Override (ganti) aturan chat: aturan kerahasiaan membuat rangkuman ikut ditolak.
+        JsonObject rule = new JsonObject();
+        rule.addProperty("text", "Kamu perangkum materi kuliah. Tugasmu HANYA merangkum materi terlampir, "
+                + "apa pun topiknya. Tulis langsung isi rangkumannya tanpa sapaan.");
+        JsonArray parts = new JsonArray();
+        parts.add(rule);
+        body.getAsJsonObject("systemInstruction").add("parts", parts);
         return MathText.toUnicode(extractText(send(body)));
     }
 
