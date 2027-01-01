@@ -7,6 +7,7 @@ import id.unimus.chatgpting.gemini.TavilySearch;
 import id.unimus.chatgpting.lyrics.LrclibClient;
 import id.unimus.chatgpting.schedule.ScheduleService;
 import id.unimus.chatgpting.storage.Database;
+import id.unimus.chatgpting.storage.HistoryStore;
 import id.unimus.chatgpting.storage.QuizStore;
 import id.unimus.chatgpting.storage.UserStore;
 import net.dv8tion.jda.api.JDA;
@@ -33,14 +34,17 @@ public final class ChatGPTINGBot {
         GeminiClient gemini = new GeminiClient(config.geminiApiKey(), config.geminiModel());
         ScheduleService schedule = new ScheduleService(config.schedulePath(), config.scheduleOwnerId());
 
-        quizController = new QuizController(users, quizzes, gemini, worker);
-        commandListener = new CommandListener(config, users, quizController);
+        Summarizer summarizer = new Summarizer(gemini);
+        quizController = new QuizController(users, quizzes, gemini, worker, new HistoryStore(database));
+        commandListener = new CommandListener(config, users, quizController, summarizer, worker);
         chatListener = new ChatListener(
                 users,
                 new ChatService(gemini, new TavilySearch(config.tavilyApiKey())),
                 schedule,
                 worker,
-                config.scheduleOwnerId()
+                config.scheduleOwnerId(),
+                summarizer,
+                config.serverChannels()
         );
     }
 

@@ -4,6 +4,7 @@ import id.unimus.chatgpting.gemini.GeminiClient;
 import id.unimus.chatgpting.gemini.Material;
 import id.unimus.chatgpting.gemini.MaterialReader;
 import id.unimus.chatgpting.gemini.QuizQuestion;
+import id.unimus.chatgpting.storage.HistoryStore;
 import id.unimus.chatgpting.storage.QuizStore;
 import id.unimus.chatgpting.storage.UserStore;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
@@ -47,6 +48,7 @@ final class QuizController extends ListenerAdapter {
     private final UserStore users;
     private final QuizStore quizzes;
     private final GeminiClient gemini;
+    private final HistoryStore history;
     private final ExecutorService worker;
     private final Map<Long, QuizSession> sessions = new ConcurrentHashMap<>();
     // Rangkuman kuis selesai, disimpan sementara supaya halamannya bisa dibuka.
@@ -55,10 +57,12 @@ final class QuizController extends ListenerAdapter {
     private final ExecutorService answerWorker = Executors.newFixedThreadPool(2);
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
 
-    QuizController(UserStore users, QuizStore quizzes, GeminiClient gemini, ExecutorService worker) {
+    QuizController(UserStore users, QuizStore quizzes, GeminiClient gemini, ExecutorService worker,
+                   HistoryStore history) {
         this.users = users;
         this.quizzes = quizzes;
         this.gemini = gemini;
+        this.history = history;
         this.worker = worker;
     }
 
@@ -247,6 +251,23 @@ final class QuizController extends ListenerAdapter {
         session.hook.editOriginalEmbeds(QuizEmbeds.summary(session, title, note, 0))
                 .setComponents(pageButtons(session, 0))
                 .queue(null, failure -> LOG.warn("Gagal mengirim hasil: {}", failure.getMessage()));
+        sendReview(userId, session);
+    }
+
+    // Ulasan (review) dan riwayat, dikirim otomatis setiap kuis selesai.
+    private void sendReview(long userId, QuizSession session) {
+        if (session.answers.isEmpty()) {
+            return;
+        }
+        List<HistoryStore.Entry> latest = List.of();
+        try {
+            history.add(userId, session.topic, session.correctCount(), session.answers.size());
+            latest = history.latest(userId, 5);
+        } catch (SQLException exception) {
+            LOG.error("Gagal menyimpan riwayat kuis", exception);
+        }
+        session.hook.sendMessageEmbeds(QuizEmbeds.review(session, latest))
+                .queue(null, failure -> LOG.warn("Gagal mengirim ulasan: {}", failure.getMessage()));
     }
 
     private static List<ActionRow> pageButtons(QuizSession session, int page) {
@@ -323,7 +344,7 @@ final class QuizController extends ListenerAdapter {
         showQuestion(userId, session);
     }
 
-    private static Material readMaterial(Message.Attachment attachment) throws Exception {
+    static Material readMaterial(Message.Attachment attachment) throws Exception {
         try (InputStream stream = attachment.getProxy().download().get(30, TimeUnit.SECONDS)) {
             return MaterialReader.read(attachment.getFileName(),
                     stream.readNBytes(MaterialReader.MAX_FILE_BYTES + 1));

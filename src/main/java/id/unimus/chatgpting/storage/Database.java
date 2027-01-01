@@ -45,6 +45,16 @@ public final class Database {
                     )
                     """);
             statement.execute("""
+                    CREATE TABLE IF NOT EXISTS quiz_history (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        discord_id TEXT NOT NULL,
+                        topic TEXT NOT NULL,
+                        correct INTEGER NOT NULL,
+                        answered INTEGER NOT NULL,
+                        finished_at TEXT NOT NULL
+                    )
+                    """);
+            statement.execute("""
                     CREATE TABLE IF NOT EXISTS active_quizzes (
                         discord_id TEXT PRIMARY KEY REFERENCES users(discord_id) ON DELETE CASCADE,
                         topic TEXT NOT NULL,

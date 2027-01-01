@@ -3,6 +3,8 @@ package id.unimus.chatgpting;
 import io.github.cdimascio.dotenv.Dotenv;
 
 import java.nio.file.Path;
+import java.util.Locale;
+import java.util.stream.Collectors;
 
 public record Config(
         String discordBotToken,
@@ -14,7 +16,8 @@ public record Config(
         Path schedulePath,
         String scheduleOwnerId,
         String tavilyApiKey,
-        String jockieBotIds) {
+        String jockieBotIds,
+        String serverChannels) {
 
     private static final String DEFAULT_MODEL = "gemini-3.5-flash-lite";
     private static final String DEFAULT_DATABASE = "data/quiz.db";
@@ -35,7 +38,18 @@ public record Config(
                 Path.of(optional(dotenv, "JADWAL_PATH", DEFAULT_SCHEDULE)),
                 optional(dotenv, "JADWAL_OWNER_ID", ""),
                 optional(dotenv, "TAVILY_API_KEY", ""),
-                optional(dotenv, "JOCKIE_BOT_IDS", ""));
+                optional(dotenv, "JOCKIE_BOT_IDS", ""),
+                channels(dotenv));
+    }
+
+    // Membaca semua baris CHANNEL_NAMA=ID, contoh CHANNEL_MY_PROJECT menjadi "my-project".
+    private static String channels(Dotenv dotenv) {
+        return dotenv.entries().stream()
+                .filter(entry -> entry.getKey().startsWith("CHANNEL_"))
+                .map(entry -> entry.getKey().substring("CHANNEL_".length())
+                        .toLowerCase(Locale.ROOT).replace('_', '-') + ":" + entry.getValue().trim())
+                .sorted()
+                .collect(Collectors.joining(","));
     }
 
     private static String required(Dotenv dotenv, String name) {

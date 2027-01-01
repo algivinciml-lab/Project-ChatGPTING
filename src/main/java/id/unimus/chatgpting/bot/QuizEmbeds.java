@@ -1,6 +1,7 @@
 package id.unimus.chatgpting.bot;
 
 import id.unimus.chatgpting.gemini.QuizQuestion;
+import id.unimus.chatgpting.storage.HistoryStore;
 import net.dv8tion.jda.api.EmbedBuilder;
 import net.dv8tion.jda.api.entities.MessageEmbed;
 
@@ -50,6 +51,35 @@ final class QuizEmbeds {
                             + shorten(quiz.options().get(quiz.correctAnswer()), 60))
                     + "\n_" + shorten(quiz.explanation(), 120) + "_";
             embed.addField((correct ? "✅" : "❌") + " Soal " + (i + 1), value, false);
+        }
+        return embed.build();
+    }
+
+    static MessageEmbed review(QuizSession session, List<HistoryStore.Entry> latest) {
+        int answered = session.answers.size();
+        int percent = session.correctCount() * 100 / answered;
+        StringBuilder wrong = new StringBuilder();
+        for (int i = 0; i < answered; i++) {
+            if (!session.answers.get(i).equals(session.questions.get(i).correctAnswer())) {
+                wrong.append(wrong.isEmpty() ? "" : ", ").append(i + 1);
+            }
+        }
+        String comment = percent >= 80 ? "Mantap, pemahamanmu sudah kuat."
+                : percent >= 60 ? "Sudah cukup baik, tinggal perkuat beberapa bagian."
+                : "Masih perlu diulang lagi, semangat!";
+        EmbedBuilder embed = new EmbedBuilder()
+                .setColor(COLOR)
+                .setTitle("📝 Ulasan kuis")
+                .setDescription("Nilai **" + percent + "%**. " + comment);
+        embed.addField("Soal yang perlu diulang", wrong.isEmpty() ? "Tidak ada, semua benar."
+                : shorten("Nomor " + wrong, 1000), false);
+        if (!latest.isEmpty()) {
+            StringBuilder list = new StringBuilder();
+            for (HistoryStore.Entry entry : latest) {
+                list.append("• ").append(shorten(entry.topic(), 60)).append(": ")
+                        .append(entry.correct()).append('/').append(entry.answered()).append('\n');
+            }
+            embed.addField("Riwayat 5 kuis terakhir", list.toString(), false);
         }
         return embed.build();
     }

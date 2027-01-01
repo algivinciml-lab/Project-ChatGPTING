@@ -81,6 +81,10 @@ public final class ChatService {
         String answer = gemini.chat(turns, time + rule, MAX_OUTPUT_TOKENS, image);
         // Penanda bisa didahului sapaan (greeting), jadi dicari di mana saja.
         int marker = answer.indexOf(SEARCH_MARKER);
+        // Model kadang menulis "Cari:" (huruf kecil) di awal jawaban.
+        if (marker < 0 && answer.regionMatches(true, 0, SEARCH_MARKER, 0, SEARCH_MARKER.length())) {
+            marker = 0;
+        }
         if (!search.isEnabled() || marker < 0) {
             return MathText.toUnicode(answer);
         }

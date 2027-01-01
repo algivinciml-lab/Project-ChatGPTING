@@ -2,11 +2,13 @@ package id.unimus.chatgpting.bot;
 
 import id.unimus.chatgpting.gemini.ChatService;
 import id.unimus.chatgpting.gemini.ImageData;
+import id.unimus.chatgpting.gemini.MaterialReader;
 import net.dv8tion.jda.api.entities.Message;
 import id.unimus.chatgpting.schedule.ScheduleClarifier;
 import id.unimus.chatgpting.schedule.ScheduleReply;
 import id.unimus.chatgpting.schedule.ScheduleService;
 import id.unimus.chatgpting.storage.UserStore;
+import net.dv8tion.jda.api.entities.channel.middleman.GuildMessageChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
 import net.dv8tion.jda.api.events.message.MessageReceivedEvent;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
@@ -19,6 +21,8 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.regex.Pattern;
@@ -39,10 +43,17 @@ final class ChatListener extends ListenerAdapter {
     private final ScheduleService scheduleService;
     private final ExecutorService worker;
     private final String ownerId;
+    private final Summarizer summarizer;
+    // Permintaan kirim terakhir dari pemilik, untuk "coba kirim lagi".
+    private volatile PendingSend lastSend;
+    private final Map<String, String> channels;
     private final ScheduleClarifier clarifier = new ScheduleClarifier();
 
     ChatListener(UserStore users, ChatService chatService, ScheduleService scheduleService,
-                 ExecutorService worker, String ownerId) {
+                 ExecutorService worker, String ownerId,
+                 Summarizer summarizer, String serverChannels) {
+        this.summarizer = summarizer;
+        this.channels = ChannelRequest.channels(serverChannels);
         this.users = users;
         this.chatService = chatService;
         this.scheduleService = scheduleService;
@@ -97,7 +108,71 @@ final class ChatListener extends ListenerAdapter {
 
         String conversationId = event.getGuild().getId() + ":" + channel.getId() + ":" + userId;
         String finalPrompt = prompt;
+        Optional<ChannelRequest> request = ChannelRequest.parse(prompt);
+        if (request.isPresent()) {
+            if (!isOwner(userId)) {
+                DiscordText.send(channel, "Maaf, mengirim pesan ke channel lain hanya untuk pemilik bot.");
+                return;
+            }
+            Message.Attachment file = event.getMessage().getAttachments().stream()
+                    .filter(attachment -> MaterialReader.isSupported(attachment.getFileName()))
+                    .findFirst().orElse(null);
+            lastSend = new PendingSend(request.get(), finalPrompt, file);
+        }
+        PendingSend pending = lastSend;
+        if (pending != null && isOwner(userId)
+                && (request.isPresent() || ChannelRequest.isRetry(finalPrompt))) {
+            worker.submit(() -> sendToChannel(event, pending.request(), pending.prompt(), pending.file()));
+            return;
+        }
         worker.submit(() -> respond(channel, conversationId, userId, finalPrompt, image));
+    }
+
+    // Khusus pemilik: mengirim rangkuman atau pesan ke channel yang terdaftar di .env.
+    private void sendToChannel(MessageReceivedEvent event, ChannelRequest request, String prompt,
+                               Message.Attachment file) {
+        MessageChannel here = event.getChannel();
+        String name = request.target().toLowerCase(Locale.ROOT);
+        String id = channels.containsValue(name) ? name : channels.get(name);
+        GuildMessageChannel target = id == null ? null
+                : event.getGuild().getChannelById(GuildMessageChannel.class, id);
+        if (target == null) {
+            DiscordText.send(here, "Bos Algi, channel itu belum terdaftar atau tidak ada di server ini. "
+                    + "Yang terdaftar: " + (channels.isEmpty() ? "(kosong, isi baris CHANNEL_... di .env)"
+                    : String.join(", ", channels.keySet())));
+            return;
+        }
+        if (!target.canTalk()) {
+            DiscordText.send(here, "Bos Algi, aku belum punya izin mengirim pesan di " + target.getAsMention() + ".");
+            return;
+        }
+        try {
+            long userId = event.getAuthor().getIdLong();
+            String text;
+            if (file != null) {
+                text = summarizer.summarize(userId, file);
+            } else if (!request.text().isEmpty()) {
+                text = request.text();
+            } else if (prompt.toLowerCase(Locale.ROOT).contains("rangkum")) {
+                text = summarizer.last(userId);
+                if (text == null) {
+                    DiscordText.send(here, "Bos Algi, belum ada rangkuman. Lampirkan filenya, atau pakai /rangkum dulu.");
+                    return;
+                }
+            } else {
+                text = summarizer.compose(prompt);
+            }
+            DiscordText.send(target, text);
+            DiscordText.send(here, "Siap Bos Algi, sudah aku kirim ke " + target.getAsMention() + ".");
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+        } catch (Exception exception) {
+            LOG.error("Gagal mengirim ke channel", exception);
+            DiscordText.send(here, "Bos Algi, pesannya gagal diproses. Coba lagi ya.");
+        }
+    }
+
+    private record PendingSend(ChannelRequest request, String prompt, Message.Attachment file) {
     }
 
     private void respond(MessageChannel channel, String conversationId, long userId, String prompt,
